@@ -1,5 +1,10 @@
 # Workbench
 
+**English** | [简体中文](./README.zh-CN.md)
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20Universal2%20%7C%20Windows-lightgrey.svg)](#quick-start-macos)
+
 **Workbench** is a zero-dependency, single-binary local MCP server and Computer-Use runtime built in Go + native macOS cgo (`Accessibility`, `CoreGraphics`, `ScreenCaptureKit`), designed for fast, token-efficient execution in Gemini and other MCP clients.
 
 ## Features
@@ -11,6 +16,7 @@
   - Reliable Unicode/Chinese input via system pasteboard (`paste_text`) and targeted `CGEventPostToPid` key events.
   - Automatic silent cursor restoration (`CGWarpMouseCursorPosition`) after click/scroll batches so the pointer never stays stranded.
   - Macro actions (`click_by_name`, `wait_until_stable`) and optional pure-Go **Set-of-Mark** numbered bounding-box screenshots (`annotateScreenshot=true`).
+  - Persistent local code-signing certificate (`--create-signing-cert`) so future rebuilds preserve macOS TCC Accessibility & Screen Recording permissions.
 - **Dual-Channel Browser Automation**:
   - **Fast CDP Direct Channel**: Zero-dependency RFC 6455 WebSocket + native Chrome DevTools Protocol (`Page`, `Accessibility.getFullAXTree`, `DOM`, `Input`) when a local browser debugging port (`9222`) is active.
   - **Automatic Fallback**: Falls back to `ego lite` automatically when no CDP port is listening.
