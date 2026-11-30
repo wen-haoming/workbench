@@ -20,14 +20,15 @@
 ## Quick Start (macOS)
 
 ```bash
+git clone https://github.com/wen-haoming/workbench.git
+cd workbench
+
 # Build Universal2 macOS + Windows binaries
 ./scripts/build.sh
 
-# One-command setup: installs binary, migrates/creates config, signs & starts Workbench Desktop.app
-./dist/workbench setup --desktop --any-app
-
-# Optional: trigger macOS Accessibility permission prompt
-./dist/workbench setup --desktop --prompt-permissions
+# First-time setup: creates a persistent local signing cert, installs binary & config,
+# signs & starts Workbench Desktop.app, and prompts for macOS Accessibility permission
+./dist/workbench setup --desktop --any-app --create-signing-cert --prompt-permissions
 ```
 
 Register in **Gemini App -> Custom -> Local MCP**:
@@ -45,7 +46,7 @@ open -na "Google Chrome" --args --remote-debugging-port=9222
 ## CLI Subcommands
 
 ```bash
-workbench setup [--desktop] [--any-app] [--full-access] [--prompt-permissions]
+workbench setup [--desktop] [--any-app] [--full-access] [--create-signing-cert] [--prompt-permissions]
 workbench uninstall [--purge]
 workbench doctor
 workbench http <url> [method]

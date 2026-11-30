@@ -374,7 +374,7 @@ func printUsage() {
 
 用法:
   workbench [--config <path>]                  启动 MCP stdio 服务端（默认，工具名 workbench）
-  workbench setup [--desktop] [--any-app] [--full-access] [--prompt-permissions]
+  workbench setup [--desktop] [--any-app] [--full-access] [--create-signing-cert] [--prompt-permissions]
                                                一键安装/更新本机二进制、配置与 macOS 桌面助手
   workbench uninstall [--purge]                卸载桌面助手与 LaunchAgent
   workbench doctor                             检查运行版本、系统权限、桌面助手和 ego lite
