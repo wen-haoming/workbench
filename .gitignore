@@ -1,0 +1,17 @@
+# Compiled binaries & build artifacts
+dist/
+*.exe
+*.dylib
+*.so
+*.test
+*.out
+
+# Local runtime logs & user config
+logs/
+*.log
+*.jsonl
+
+# macOS / IDE files
+.DS_Store
+.vscode/
+.idea/
