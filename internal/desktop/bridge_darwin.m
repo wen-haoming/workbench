@@ -4,6 +4,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <Vision/Vision.h>
 #include "bridge_darwin.h"
 #include <stdlib.h>
 #include <string.h>
@@ -910,5 +911,60 @@ bool wb_capture_window_png(uint32_t window_id, uint8_t** out_png, int* out_len, 
         }
         write_err(err_buf, err_buf_len, @"需要 macOS 14+ ScreenCaptureKit 支持");
         return false;
+    }
+}
+
+bool wb_cg_is_escape_pressed(void) {
+    return CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, (CGKeyCode)0x35);
+}
+
+char* wb_vision_ocr_png_json(const uint8_t* png_bytes, int png_len, double win_x, double win_y, double win_w, double win_h) {
+    @autoreleasepool {
+        if (!png_bytes || png_len <= 0 || win_w <= 0 || win_h <= 0) {
+            return strdup("[]");
+        }
+        NSData* data = [NSData dataWithBytes:png_bytes length:(NSUInteger)png_len];
+        if (!data) return strdup("[]");
+
+        VNImageRequestHandler* handler = [[VNImageRequestHandler alloc] initWithData:data options:@{}];
+        NSMutableArray* out = [NSMutableArray array];
+        VNRecognizeTextRequest* req = [[VNRecognizeTextRequest alloc] initWithCompletionHandler:^(VNRequest* request, NSError* error) {
+            if (error || !request.results) return;
+            NSUInteger idx = 0;
+            for (VNRecognizedTextObservation* obs in request.results) {
+                VNRecognizedText* top = [[obs topCandidates:1] firstObject];
+                if (!top || top.string.length == 0 || top.confidence < 0.35f) continue;
+                CGRect bb = obs.boundingBox; // normalized bottom-left origin
+                double localX = bb.origin.x * win_w;
+                double localY = (1.0 - bb.origin.y - bb.size.height) * win_h;
+                double w = bb.size.width * win_w;
+                double h = bb.size.height * win_h;
+                if (w < 2.0 || h < 2.0) continue;
+                idx++;
+                [out addObject:@{
+                    @"id": [NSString stringWithFormat:@"ocr_%lu", (unsigned long)idx],
+                    @"role": @"OCRText",
+                    @"name": top.string,
+                    @"enabled": @YES,
+                    @"actions": @[@"CGClick"],
+                    @"bounds": @{
+                        @"x": @(round(win_x + localX)),
+                        @"y": @(round(win_y + localY)),
+                        @"width": @(round(w)),
+                        @"height": @(round(h)),
+                        @"localX": @(round(localX)),
+                        @"localY": @(round(localY))
+                    }
+                }];
+                if (idx >= 120) break;
+            }
+        }];
+        req.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+        req.usesLanguageCorrection = YES;
+        req.recognitionLanguages = @[@"zh-Hans", @"en-US"];
+
+        NSError* performErr = nil;
+        [handler performRequests:@[req] error:&performErr];
+        return dup_json_object(out);
     }
 }

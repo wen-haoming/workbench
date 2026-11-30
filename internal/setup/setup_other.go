@@ -30,7 +30,7 @@ func Run(opts Options, version string) error {
 	}
 	cfgPath := opts.ConfigPath
 	if cfgPath == "" {
-		cfgPath = filepath.Join(runtimeDir, "gemini-config.json")
+		cfgPath = filepath.Join(runtimeDir, "config.json")
 	}
 	src, err := config.InitOrMigrateConfig(config.InitOptions{
 		TargetPath: cfgPath,

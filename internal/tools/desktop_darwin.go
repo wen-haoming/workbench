@@ -65,6 +65,7 @@ type desktopActionRequest struct {
 	Steps              []desktopActionStep `json:"steps"`
 	IncludeScreenshot  bool                `json:"includeScreenshot,omitempty"`
 	AnnotateScreenshot bool                `json:"annotateScreenshot,omitempty"`
+	ConfirmRisky       bool                `json:"confirmRisky,omitempty"`
 }
 
 func (d *Dispatcher) initDesktopState() {
@@ -418,10 +419,10 @@ func (d *Dispatcher) storeSnapshot(bundleID string, res *desktop.InspectResult) 
 	return snap
 }
 
-func (d *Dispatcher) desktopInspect(_ context.Context, app string, pidPtr *int, windowID uint32, includeScreenshot, annotateScreenshot bool, query string) mcp.CallToolResult {
+func (d *Dispatcher) desktopInspect(_ context.Context, app string, pidPtr *int, windowID uint32, includeScreenshot, annotateScreenshot, includeOCR bool, query string) mcp.CallToolResult {
 	start := time.Now()
 	resolvedApp := resolveAppID(app)
-	auditArgs := map[string]any{"app": resolvedApp, "windowId": windowID, "query": query, "includeScreenshot": includeScreenshot, "annotateScreenshot": annotateScreenshot}
+	auditArgs := map[string]any{"app": resolvedApp, "windowId": windowID, "query": query, "includeScreenshot": includeScreenshot, "annotateScreenshot": annotateScreenshot, "includeOCR": includeOCR}
 
 	if ok, reason := d.cfg.IsAppAllowed(resolvedApp); !ok {
 		d.audit.Log("desktop_inspect", auditArgs, false, start, reason)
@@ -440,6 +441,23 @@ func (d *Dispatcher) desktopInspect(_ context.Context, app string, pidPtr *int, 
 		return mcp.ErrorResult(err.Error())
 	}
 	res.Windows = wins
+
+	// Capture screenshot once if requested OR when Vision OCR fallback is needed (sparse AX tree on Canvas/Electron).
+	needOCR := includeOCR || len(res.Elements) < 5
+	var shot *desktop.ScreenshotResult
+	var capErr error
+	if (includeScreenshot || needOCR) && res.WindowID > 0 && desktop.ScreenCapturePreflight() {
+		shot, capErr = desktop.CaptureWindowPNG(res.WindowID)
+	}
+	ocrFallbackUsed := false
+	ocrCount := 0
+	if needOCR && shot != nil {
+		if ocrElems, ocrErr := desktop.RecognizeTextInPNG(shot.PNG, res.Bounds); ocrErr == nil && len(ocrElems) > 0 {
+			res.Elements = append(res.Elements, ocrElems...)
+			ocrFallbackUsed = true
+			ocrCount = len(ocrElems)
+		}
+	}
 
 	// Re-observing clears stopped state so automation can resume safely on fresh state.
 	d.desktop.mu.Lock()
@@ -460,6 +478,10 @@ func (d *Dispatcher) desktopInspect(_ context.Context, app string, pidPtr *int, 
 		"windows":     wins,
 		"elements":    visibleElems,
 	}
+	if ocrFallbackUsed {
+		payload["ocrFallback"] = true
+		payload["ocrElementCount"] = ocrCount
+	}
 	if strings.TrimSpace(query) != "" {
 		payload["query"] = query
 		payload["totalElements"] = len(res.Elements)
@@ -467,10 +489,12 @@ func (d *Dispatcher) desktopInspect(_ context.Context, app string, pidPtr *int, 
 
 	var items []mcp.ContentItem
 	if includeScreenshot && res.WindowID > 0 {
-		shot, capErr := desktop.CaptureWindowPNG(res.WindowID)
+		if shot == nil && capErr == nil {
+			shot, capErr = desktop.CaptureWindowPNG(res.WindowID)
+		}
 		if capErr != nil {
 			payload["screenshotError"] = capErr.Error()
-		} else {
+		} else if shot != nil {
 			pngData := shot.PNG
 			if annotateScreenshot {
 				if marked, annErr := desktop.AnnotateScreenshotPNG(shot.PNG, visibleElems, shot.ScaleFactor); annErr == nil {
@@ -598,9 +622,40 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 	foregroundActivated := false
 	executedSteps := 0
 
+	// Capture pre-action screenshot for visual diffing when IncludeScreenshot is enabled.
+	var beforeShot *desktop.ScreenshotResult
+	if req.IncludeScreenshot && snap.WindowID > 0 && desktop.ScreenCapturePreflight() {
+		beforeShot, _ = desktop.CaptureWindowPNG(snap.WindowID)
+	}
+
+	// Pre-check risky targets before executing any step unless confirmRisky=true.
+	if !req.ConfirmRisky {
+		for i, s := range req.Steps {
+			var label string
+			switch s.Action {
+			case "click":
+				if s.Element != "" {
+					if el, ok := snap.Elements[s.Element]; ok {
+						label = el.Name + " " + el.Value
+					}
+				}
+			case "click_by_name":
+				label = s.Name
+			case "menu":
+				label = strings.Join(s.MenuPath, " > ")
+			}
+			if risky, kw := checkRiskyDesktopTarget(label); risky {
+				msg := fmt.Sprintf("第 %d 步触发宿主机高危操作拦截（命中关键词 %q，目标 %q）。请向用户确认后，传入 confirmRisky=true 再执行。", i+1, kw, strings.TrimSpace(label))
+				d.audit.Log("desktop_action", auditArgs, false, start, msg)
+				return mcp.ErrorResult(msg)
+			}
+		}
+	}
+
 	// Track user's original cursor position and silently restore it after any CG mouse movement
 	// so the hardware cursor never stays stranded on the target UI after automation finishes.
 	origCursorX, origCursorY, hasOrigCursor := desktop.CGGetCursorPos()
+	lastAutoX, lastAutoY, hasLastAuto := origCursorX, origCursorY, hasOrigCursor
 	cursorMoved := false
 	defer func() {
 		if cursorMoved && hasOrigCursor {
@@ -636,6 +691,7 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 			cx := elem.Bounds.X + elem.Bounds.Width/2
 			cy := elem.Bounds.Y + elem.Bounds.Height/2
 			cursorMoved = true
+			lastAutoX, lastAutoY, hasLastAuto = cx, cy, true
 			if err := desktop.CGClick(cx, cy); err == nil {
 				time.Sleep(60 * time.Millisecond)
 				return nil
@@ -655,6 +711,25 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 			d.audit.Log("desktop_action", auditArgs, false, start, msg)
 			return mcp.ErrorResult(msg)
 		default:
+		}
+		if desktop.IsEscapeKeyPressed() {
+			d.desktop.mu.Lock()
+			d.desktop.stopped = true
+			d.desktop.mu.Unlock()
+			msg := fmt.Sprintf("检测到物理 Esc 急停按键（已执行 %d/%d 步），已立即熔断并阻断后续输入。", executedSteps, len(req.Steps))
+			d.audit.Log("desktop_action", auditArgs, false, start, msg)
+			return mcp.ErrorResult(msg)
+		}
+		if i > 0 && hasLastAuto {
+			if curX, curY, ok := desktop.CGGetCursorPos(); ok && isUserCursorTakeover(lastAutoX, lastAutoY, curX, curY) {
+				d.desktop.mu.Lock()
+				d.desktop.stopped = true
+				d.desktop.mu.Unlock()
+				cursorMoved = false // user seized the mouse; do not warp it back
+				msg := fmt.Sprintf("检测到用户主动大幅移动鼠标接管控制权（已执行 %d/%d 步），已立即急停。", executedSteps, len(req.Steps))
+				d.audit.Log("desktop_action", auditArgs, false, start, msg)
+				return mcp.ErrorResult(msg)
+			}
 		}
 		d.desktop.mu.Lock()
 		stoppedNow := d.desktop.stopped
@@ -962,6 +1037,10 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 	var items []mcp.ContentItem
 	if req.IncludeScreenshot && snap.WindowID > 0 {
 		if shot, err := desktop.CaptureWindowPNG(snap.WindowID); err == nil {
+			if status == "event_sent" && beforeShot != nil && pngVisualChanged(beforeShot.PNG, shot.PNG) {
+				payload["verificationStatus"] = "observed_visual_change"
+				payload["verificationSummary"] = "未检测到控件树变化，但检测到窗口画面像素已更新（Canvas/自绘界面）"
+			}
 			pngData := shot.PNG
 			if req.AnnotateScreenshot && afterRes != nil {
 				if marked, annErr := desktop.AnnotateScreenshotPNG(shot.PNG, afterRes.Elements, shot.ScaleFactor); annErr == nil {

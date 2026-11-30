@@ -3,7 +3,8 @@
 package setup
 
 import (
-	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -23,6 +24,7 @@ const (
 	desktopAppName      = "Workbench Desktop.app"
 	desktopExecName     = "workbench-desktop"
 	localSigningCertCN  = "Workbench Local Signing"
+	bundleStampRelPath  = "Contents/Resources/workbench-bundle.stamp"
 )
 
 // Options configures `workbench setup`.
@@ -62,7 +64,15 @@ func Run(opts Options, version string) error {
 	}
 	cfgPath := opts.ConfigPath
 	if cfgPath == "" {
-		cfgPath = filepath.Join(runtimeDir, "gemini-config.json")
+		defaultCfg := filepath.Join(runtimeDir, "config.json")
+		legacyGeminiCfg := filepath.Join(runtimeDir, "gemini-config.json")
+		if _, err := os.Stat(defaultCfg); err == nil {
+			cfgPath = defaultCfg
+		} else if _, err := os.Stat(legacyGeminiCfg); err == nil {
+			cfgPath = legacyGeminiCfg
+		} else {
+			cfgPath = defaultCfg
+		}
 	}
 
 	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
@@ -104,9 +114,15 @@ func Run(opts Options, version string) error {
 		BrowserPath:       filepath.Join(home, ".local", "bin", "ego-browser"),
 	}
 	if _, err := os.Stat(cfgPath); os.IsNotExist(err) {
-		legacy := filepath.Join(home, ".local", "share", "ai-lib-local-bridge", "config.json")
-		if _, err := os.Stat(legacy); err == nil {
-			initOpts.MigrateFromPath = legacy
+		for _, legacy := range []string{
+			filepath.Join(home, ".local", "share", "tether", "gemini-config.json"),
+			filepath.Join(home, ".local", "share", "tether", "config.json"),
+			filepath.Join(home, ".local", "share", "ai-lib-local-bridge", "config.json"),
+		} {
+			if _, err := os.Stat(legacy); err == nil {
+				initOpts.MigrateFromPath = legacy
+				break
+			}
 		}
 	}
 	src, err := config.InitOrMigrateConfig(initOpts)
@@ -283,16 +299,17 @@ func installDesktopWorker(home, runtimeDir, binaryPath, configPath string) error
 
 	appDir := filepath.Join(appsDir, desktopAppName)
 	execPath := filepath.Join(appDir, "Contents", "MacOS", desktopExecName)
-	plistPath := filepath.Join(appDir, "Contents", "Info.plist")
+	stampPath := filepath.Join(appDir, bundleStampRelPath)
 	agentPath := filepath.Join(agentsDir, desktopAgentLabel+".plist")
 	domain := fmt.Sprintf("gui/%d", os.Getuid())
 
 	identity := findSigningIdentity()
+	wantStamp, stampErr := computeBundleStamp(binaryPath, identity)
 
-	// Reuse existing signed bundle if executable and Info.plist are byte-identical (preserves macOS TCC trust)
+	// Reuse existing signed bundle only when source binary SHA-256, Info.plist, and signing identity all match.
 	needsBundleRebuild := true
-	if filesEqual(binaryPath, execPath) {
-		if existingPlist, err := os.ReadFile(plistPath); err == nil && string(existingPlist) == infoPlistTemplate {
+	if stampErr == nil {
+		if existingStamp, err := os.ReadFile(stampPath); err == nil && string(existingStamp) == wantStamp {
 			if exec.Command("/usr/bin/codesign", "--verify", "--strict", appDir).Run() == nil {
 				needsBundleRebuild = false
 			}
@@ -307,7 +324,11 @@ func installDesktopWorker(home, runtimeDir, binaryPath, configPath string) error
 		defer os.RemoveAll(stageDir)
 
 		stageMacOS := filepath.Join(stageDir, "Contents", "MacOS")
+		stageRes := filepath.Join(stageDir, "Contents", "Resources")
 		if err := os.MkdirAll(stageMacOS, 0o755); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(stageRes, 0o755); err != nil {
 			return err
 		}
 		if err := copyFileAtomic(binaryPath, filepath.Join(stageMacOS, desktopExecName), 0o755); err != nil {
@@ -315,6 +336,11 @@ func installDesktopWorker(home, runtimeDir, binaryPath, configPath string) error
 		}
 		if err := os.WriteFile(filepath.Join(stageDir, "Contents", "Info.plist"), []byte(infoPlistTemplate), 0o644); err != nil {
 			return err
+		}
+		if stampErr == nil {
+			if err := os.WriteFile(filepath.Join(stageDir, bundleStampRelPath), []byte(wantStamp), 0o644); err != nil {
+				return err
+			}
 		}
 
 		if out, err := exec.Command("/usr/bin/codesign", "--force", "--sign", identity, "--identifier", desktopAgentLabel, stageDir).CombinedOutput(); err != nil {
@@ -337,7 +363,7 @@ func installDesktopWorker(home, runtimeDir, binaryPath, configPath string) error
 			fmt.Printf("已安装并签名桌面助手（证书 %s）: %s\n", identity, appDir)
 		}
 	} else {
-		fmt.Printf("桌面助手签名未变化，保留已有授权: %s\n", appDir)
+		fmt.Printf("桌面助手二进制与签名证书未变化（%s），保留已有授权: %s\n", identity, appDir)
 	}
 
 	stderrLog := filepath.Join(runtimeDir, "logs", "desktop-worker.stderr.log")
@@ -403,10 +429,22 @@ func sameFile(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(ia, ib)
 }
 
-func filesEqual(a, b string) bool {
-	ba, errA := os.ReadFile(a)
-	bb, errB := os.ReadFile(b)
-	return errA == nil && errB == nil && bytes.Equal(ba, bb)
+func computeBundleStamp(binaryPath, identity string) (string, error) {
+	f, err := os.Open(binaryPath)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	plistSum := sha256.Sum256([]byte(infoPlistTemplate))
+	return fmt.Sprintf("binary=%s\nidentity=%s\nplist=%s\n",
+		hex.EncodeToString(h.Sum(nil)),
+		identity,
+		hex.EncodeToString(plistSum[:]),
+	), nil
 }
 
 func copyFileAtomic(src, dst string, perm os.FileMode) error {

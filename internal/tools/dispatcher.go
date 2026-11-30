@@ -147,6 +147,8 @@ func (d *Dispatcher) ToolDefinition() mcp.ToolDefinition {
 				"query":              map[string]any{"type": "string", "description": "desktop_inspect 按名称/值/角色模糊筛选返回控件（不影响内部完整快照）"},
 				"includeScreenshot":  map[string]any{"type": "boolean", "description": "是否附带目标窗口 PNG 截图"},
 				"annotateScreenshot": map[string]any{"type": "boolean", "description": "是否在窗口截图上叠加 Set-of-Mark 红色数字编号框"},
+				"includeOCR":         map[string]any{"type": "boolean", "description": "是否强制运行 macOS 原生 Vision OCR 识别窗口文字并生成可点击的 ocr_N 元素（AX 控件稀疏时自动触发）"},
+				"confirmRisky":       map[string]any{"type": "boolean", "description": "明确确认执行支付、转账、永久删除等高危桌面操作，默认 false"},
 				"direction":          map[string]any{"type": "string", "enum": []string{"up", "down", "left", "right"}, "description": "桌面滚动方向"},
 			},
 		},
@@ -372,60 +374,60 @@ func parseDesktopStep(op string, args map[string]any) (desktopActionStep, error)
 
 	switch action {
 	case "click":
-		if err := rejectUnknownKeys(op, args, "app", "snapshot", "action", "element", "x", "y", "coordSpace", "forceCoordinate", "includeScreenshot", "annotateScreenshot"); err != nil {
+		if err := rejectUnknownKeys(op, args, "app", "snapshot", "action", "element", "x", "y", "coordSpace", "forceCoordinate", "includeScreenshot", "annotateScreenshot", "confirmRisky"); err != nil {
 			return desktopActionStep{}, err
 		}
 		if step.Element == "" && (step.X == nil || step.Y == nil) {
 			return desktopActionStep{}, fmt.Errorf("click 需要 element 或 x, y 坐标")
 		}
 	case "click_by_name":
-		if err := rejectUnknownKeys(op, args, "app", "snapshot", "action", "name", "forceCoordinate", "includeScreenshot", "annotateScreenshot"); err != nil {
+		if err := rejectUnknownKeys(op, args, "app", "snapshot", "action", "name", "forceCoordinate", "includeScreenshot", "annotateScreenshot", "confirmRisky"); err != nil {
 			return desktopActionStep{}, err
 		}
 		if strings.TrimSpace(step.Name) == "" {
 			return desktopActionStep{}, fmt.Errorf("click_by_name 需要 name")
 		}
 	case "set_value":
-		if err := rejectUnknownKeys(op, args, "app", "snapshot", "action", "element", "text", "includeScreenshot", "annotateScreenshot"); err != nil {
+		if err := rejectUnknownKeys(op, args, "app", "snapshot", "action", "element", "text", "includeScreenshot", "annotateScreenshot", "confirmRisky"); err != nil {
 			return desktopActionStep{}, err
 		}
 		if step.Element == "" || step.Text == nil {
 			return desktopActionStep{}, fmt.Errorf("set_value 需要 element 和 text")
 		}
 	case "type", "paste_text":
-		if err := rejectUnknownKeys(op, args, "app", "snapshot", "action", "element", "text", "replace", "submit", "includeScreenshot", "annotateScreenshot"); err != nil {
+		if err := rejectUnknownKeys(op, args, "app", "snapshot", "action", "element", "text", "replace", "submit", "includeScreenshot", "annotateScreenshot", "confirmRisky"); err != nil {
 			return desktopActionStep{}, err
 		}
 		if step.Text == nil {
 			return desktopActionStep{}, fmt.Errorf("%s 需要 text", action)
 		}
 	case "press":
-		if err := rejectUnknownKeys(op, args, "app", "snapshot", "action", "key", "includeScreenshot", "annotateScreenshot"); err != nil {
+		if err := rejectUnknownKeys(op, args, "app", "snapshot", "action", "key", "includeScreenshot", "annotateScreenshot", "confirmRisky"); err != nil {
 			return desktopActionStep{}, err
 		}
 		if step.Key == "" {
 			return desktopActionStep{}, fmt.Errorf("press 需要 key")
 		}
 	case "menu":
-		if err := rejectUnknownKeys(op, args, "app", "snapshot", "action", "menuPath", "includeScreenshot", "annotateScreenshot"); err != nil {
+		if err := rejectUnknownKeys(op, args, "app", "snapshot", "action", "menuPath", "includeScreenshot", "annotateScreenshot", "confirmRisky"); err != nil {
 			return desktopActionStep{}, err
 		}
 		if len(step.MenuPath) == 0 {
 			return desktopActionStep{}, fmt.Errorf("menu 需要 menuPath")
 		}
 	case "scroll":
-		if err := rejectUnknownKeys(op, args, "app", "snapshot", "action", "direction", "element", "includeScreenshot", "annotateScreenshot"); err != nil {
+		if err := rejectUnknownKeys(op, args, "app", "snapshot", "action", "direction", "element", "includeScreenshot", "annotateScreenshot", "confirmRisky"); err != nil {
 			return desktopActionStep{}, err
 		}
 		if !slices.Contains([]string{"up", "down", "left", "right"}, step.Direction) {
 			return desktopActionStep{}, fmt.Errorf("scroll 的 direction 必须是 up/down/left/right")
 		}
 	case "wait":
-		if err := rejectUnknownKeys(op, args, "app", "snapshot", "action", "waitMs", "includeScreenshot", "annotateScreenshot"); err != nil {
+		if err := rejectUnknownKeys(op, args, "app", "snapshot", "action", "waitMs", "includeScreenshot", "annotateScreenshot", "confirmRisky"); err != nil {
 			return desktopActionStep{}, err
 		}
 	case "wait_until_stable":
-		if err := rejectUnknownKeys(op, args, "app", "snapshot", "action", "timeoutMs", "includeScreenshot", "annotateScreenshot"); err != nil {
+		if err := rejectUnknownKeys(op, args, "app", "snapshot", "action", "timeoutMs", "includeScreenshot", "annotateScreenshot", "confirmRisky"); err != nil {
 			return desktopActionStep{}, err
 		}
 	default:
@@ -746,7 +748,7 @@ func (d *Dispatcher) Execute(ctx context.Context, args map[string]any) mcp.CallT
 		return d.desktopOpen(ctx, app, inspect)
 
 	case "desktop_inspect":
-		if err := rejectUnknownKeys(op, args, "app", "pid", "windowId", "query", "includeScreenshot", "annotateScreenshot"); err != nil {
+		if err := rejectUnknownKeys(op, args, "app", "pid", "windowId", "query", "includeScreenshot", "annotateScreenshot", "includeOCR"); err != nil {
 			return mcp.ErrorResult(err.Error())
 		}
 		app, err := requireNonEmptyString(op, args, "app")
@@ -777,13 +779,17 @@ func (d *Dispatcher) Execute(ctx context.Context, args map[string]any) mcp.CallT
 		if err != nil {
 			return mcp.ErrorResult(err.Error())
 		}
-		return d.desktopInspect(ctx, app, pidPtr, winID, includeShot, annotateShot, query)
+		includeOCR, err := optionalBool(op, args, "includeOCR")
+		if err != nil {
+			return mcp.ErrorResult(err.Error())
+		}
+		return d.desktopInspect(ctx, app, pidPtr, winID, includeShot, annotateShot, includeOCR, query)
 
 	case "desktop_action":
 		if err := rejectUnknownKeys(op, args,
 			"app", "snapshot", "action", "actions", "element", "name", "text", "key",
 			"direction", "menuPath", "x", "y", "coordSpace", "forceCoordinate",
-			"replace", "submit", "waitMs", "timeoutMs", "includeScreenshot", "annotateScreenshot",
+			"replace", "submit", "waitMs", "timeoutMs", "includeScreenshot", "annotateScreenshot", "confirmRisky",
 		); err != nil {
 			return mcp.ErrorResult(err.Error())
 		}
@@ -800,6 +806,10 @@ func (d *Dispatcher) Execute(ctx context.Context, args map[string]any) mcp.CallT
 			return mcp.ErrorResult(err.Error())
 		}
 		annotateShot, err := optionalBool(op, args, "annotateScreenshot")
+		if err != nil {
+			return mcp.ErrorResult(err.Error())
+		}
+		confirmRisky, err := optionalBool(op, args, "confirmRisky")
 		if err != nil {
 			return mcp.ErrorResult(err.Error())
 		}
@@ -835,6 +845,7 @@ func (d *Dispatcher) Execute(ctx context.Context, args map[string]any) mcp.CallT
 			Steps:              steps,
 			IncludeScreenshot:  includeShot,
 			AnnotateScreenshot: annotateShot,
+			ConfirmRisky:       confirmRisky,
 		})
 
 	case "desktop_stop":

@@ -60,23 +60,23 @@ type AppConfig struct {
 func DefaultRuntimeDir() string {
 	if runtime.GOOS == "windows" {
 		if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
-			return filepath.Join(localAppData, "tether")
+			return filepath.Join(localAppData, "workbench")
 		}
 		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, "AppData", "Local", "tether")
+			return filepath.Join(home, "AppData", "Local", "workbench")
 		}
-		return "tether"
+		return "workbench"
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		return filepath.Join(home, ".local", "share", "tether")
+		return filepath.Join(home, ".local", "share", "workbench")
 	}
-	return "tether"
+	return "workbench"
 }
 
 // FindConfigPath resolves the config.json location in priority order:
-// explicit flag -> TETHER_CONFIG_PATH -> MCP_CONFIG_PATH -> exe dir -> cwd -> default runtime dir.
+// explicit flag -> WORKBENCH_CONFIG_PATH -> TETHER_CONFIG_PATH -> MCP_CONFIG_PATH -> exe dir -> cwd -> default runtime dir -> legacy dirs.
 func FindConfigPath(explicit string) (string, error) {
-	candidates := make([]string, 0, 8)
+	candidates := make([]string, 0, 12)
 	if explicit != "" {
 		candidates = append(candidates, explicit)
 	}
@@ -95,13 +95,17 @@ func FindConfigPath(explicit string) (string, error) {
 		}
 		exeDir := filepath.Dir(exe)
 		candidates = append(candidates, filepath.Join(exeDir, "config.json"))
+		candidates = append(candidates, filepath.Join(exeDir, "gemini-config.json"))
 		candidates = append(candidates, filepath.Join(filepath.Dir(exeDir), "config.json"))
 	}
 	if cwd, err := os.Getwd(); err == nil {
 		candidates = append(candidates, filepath.Join(cwd, "config.json"))
 	}
 	candidates = append(candidates, filepath.Join(DefaultRuntimeDir(), "config.json"))
+	candidates = append(candidates, filepath.Join(DefaultRuntimeDir(), "gemini-config.json"))
 	if home, err := os.UserHomeDir(); err == nil {
+		candidates = append(candidates, filepath.Join(home, ".local", "share", "tether", "gemini-config.json"))
+		candidates = append(candidates, filepath.Join(home, ".local", "share", "tether", "config.json"))
 		candidates = append(candidates, filepath.Join(home, ".local", "share", "ai-lib-local-bridge", "config.json"))
 	}
 

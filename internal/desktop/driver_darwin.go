@@ -4,7 +4,7 @@ package desktop
 
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc
-#cgo LDFLAGS: -framework Cocoa -framework ApplicationServices -framework CoreGraphics -framework ScreenCaptureKit -framework ImageIO -framework UniformTypeIdentifiers
+#cgo LDFLAGS: -framework Cocoa -framework ApplicationServices -framework CoreGraphics -framework ScreenCaptureKit -framework ImageIO -framework UniformTypeIdentifiers -framework Vision
 #include "bridge_darwin.h"
 #include <stdlib.h>
 */
@@ -323,6 +323,35 @@ func CaptureWindowPNG(windowID uint32) (*ScreenshotResult, error) {
 		PixelHeight: int(pxH),
 		ScaleFactor: float64(scale),
 	}, nil
+}
+
+// IsEscapeKeyPressed returns true if the physical Escape key is currently held down.
+func IsEscapeKeyPressed() bool {
+	return bool(C.wb_cg_is_escape_pressed())
+}
+
+// RecognizeTextInPNG runs macOS Vision.framework OCR on a window PNG and returns virtual OCRText elements.
+func RecognizeTextInPNG(pngData []byte, winBounds Bounds) ([]ElementInfo, error) {
+	if len(pngData) == 0 || winBounds.Width <= 0 || winBounds.Height <= 0 {
+		return nil, nil
+	}
+	cJSON := C.wb_vision_ocr_png_json(
+		(*C.uint8_t)(unsafe.Pointer(&pngData[0])),
+		C.int(len(pngData)),
+		C.double(winBounds.X),
+		C.double(winBounds.Y),
+		C.double(winBounds.Width),
+		C.double(winBounds.Height),
+	)
+	if cJSON == nil {
+		return nil, errors.New("Vision OCR 执行失败")
+	}
+	defer C.free(unsafe.Pointer(cJSON))
+	var elems []ElementInfo
+	if err := json.Unmarshal([]byte(C.GoString(cJSON)), &elems); err != nil {
+		return nil, err
+	}
+	return elems, nil
 }
 
 const (

@@ -35,6 +35,8 @@ func CGWarpCursor(_, _ float64) bool                            { return false }
 func CGClick(_, _ float64) error                                { return unsupported() }
 func CGTypeUnicode(_ string) error                              { return unsupported() }
 func CGScroll(_, _ float64, _ string) error                     { return unsupported() }
-func CGPressKey(_ string) error                                 { return unsupported() }
-func CGPressKeyForPID(_ int, _ string) error                    { return unsupported() }
-func CaptureWindowPNG(_ uint32) (*ScreenshotResult, error)      { return nil, errors.New(unsupported().Error()) }
+func CGPressKey(_ string) error                                     { return unsupported() }
+func CGPressKeyForPID(_ int, _ string) error                        { return unsupported() }
+func CaptureWindowPNG(_ uint32) (*ScreenshotResult, error)          { return nil, errors.New(unsupported().Error()) }
+func IsEscapeKeyPressed() bool                                      { return false }
+func RecognizeTextInPNG(_ []byte, _ Bounds) ([]ElementInfo, error)  { return nil, nil }

@@ -42,7 +42,7 @@ bool wb_ax_set_value_path(int pid, uint32_t window_id, const int* path, int path
 bool wb_ax_focus_path(int pid, uint32_t window_id, const int* path, int path_len, char* err_buf, int err_buf_len);
 bool wb_ax_click_menu_path(int pid, const char** items, int count, char* err_buf, int err_buf_len);
 
-// Core Graphics cursor & input events
+// Core Graphics cursor, input & emergency stop
 bool wb_cg_get_cursor_pos(double* out_x, double* out_y);
 bool wb_cg_warp_cursor(double screen_x, double screen_y);
 bool wb_cg_click(double screen_x, double screen_y);
@@ -50,10 +50,15 @@ bool wb_cg_type_unicode(const uint16_t* utf16, int length);
 bool wb_cg_press_key(uint16_t keycode, uint64_t flags);
 bool wb_cg_press_key_pid(int pid, uint16_t keycode, uint64_t flags);
 bool wb_cg_scroll(double screen_x, double screen_y, int32_t delta_y, int32_t delta_x);
+bool wb_cg_is_escape_pressed(void);
 
 // ScreenCaptureKit / CG window screenshot (PNG bytes)
 // Caller must free(*out_png).
 bool wb_capture_window_png(uint32_t window_id, uint8_t** out_png, int* out_len, int* out_px_w, int* out_px_h, double* out_scale, char* err_buf, int err_buf_len);
+
+// Native Vision.framework OCR on PNG bytes.
+// Returns newly allocated JSON array string (caller must free with free()).
+char* wb_vision_ocr_png_json(const uint8_t* png_bytes, int png_len, double win_x, double win_y, double win_w, double win_h);
 
 #ifdef __cplusplus
 }
