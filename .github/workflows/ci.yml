@@ -1,0 +1,47 @@
+name: CI & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  test-and-build-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Run unit tests (race)
+        run: go test -v -race ./...
+      - name: Build macOS Universal2 & Windows binaries
+        run: ./scripts/build.sh
+      - name: Upload Release Assets on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/workbench-darwin-universal
+            dist/workbench-darwin-arm64
+            dist/workbench-darwin-amd64
+            dist/workbench-windows-amd64.exe
+            dist/workbench-windows-arm64.exe
+            dist/SHA256SUMS.txt
+
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Run Windows unit tests
+        run: go test -v ./...
+      - name: Build Windows binary
+        run: go build -trimpath -ldflags="-s -w" -o workbench.exe ./cmd/workbench
