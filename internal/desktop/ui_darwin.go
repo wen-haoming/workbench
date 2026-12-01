@@ -7,18 +7,21 @@ package desktop
 #include <stdlib.h>
 */
 import "C"
-import "sync"
+import (
+	_ "embed"
+	"sync"
+	"unsafe"
+)
 
-// UIStateProvider supplies live status, safety toggles, project cards, and skills to the Control Center UI.
+//go:embed ui_web.html
+var controlCenterHTML string
+
+// UIStateProvider supplies live status, safety toggles, and skills to the Control Center UI.
 type UIStateProvider struct {
 	GetStateJSON           func() string
 	ToggleAnyApp           func(enabled bool)
 	ToggleHUD              func(enabled bool)
 	EmergencyStop          func()
-	ListProjectsJSON       func() string
-	SaveProjectJSON        func(projectJSON string) string
-	DeleteProject          func(id string) bool
-	LaunchProjectJSON      func(id string, autoPaste bool) string
 	ListSkillsJSON         func() string
 	ReadSkillJSON          func(name string) string
 	ToggleSkill            func(name string, enabled bool) bool
@@ -37,6 +40,10 @@ func RegisterUIProvider(p UIStateProvider) {
 	uiProviderMu.Lock()
 	uiProvider = p
 	uiProviderMu.Unlock()
+
+	cHTML := C.CString(controlCenterHTML)
+	defer C.free(unsafe.Pointer(cHTML))
+	C.wb_ui_set_html(cHTML)
 }
 
 // ShowControlCenter opens (or raises) the native macOS Control Center window.
@@ -94,50 +101,6 @@ func wb_go_ui_emergency_stop() {
 	if fn != nil {
 		fn()
 	}
-}
-
-//export wb_go_ui_list_projects_json
-func wb_go_ui_list_projects_json() *C.char {
-	uiProviderMu.RLock()
-	fn := uiProvider.ListProjectsJSON
-	uiProviderMu.RUnlock()
-	if fn == nil {
-		return C.CString("[]")
-	}
-	return C.CString(fn())
-}
-
-//export wb_go_ui_save_project_json
-func wb_go_ui_save_project_json(projectJSON *C.char) *C.char {
-	uiProviderMu.RLock()
-	fn := uiProvider.SaveProjectJSON
-	uiProviderMu.RUnlock()
-	if fn == nil || projectJSON == nil {
-		return C.CString(`{"ok":false,"error":"unavailable"}`)
-	}
-	return C.CString(fn(C.GoString(projectJSON)))
-}
-
-//export wb_go_ui_delete_project
-func wb_go_ui_delete_project(projectID *C.char) C.bool {
-	uiProviderMu.RLock()
-	fn := uiProvider.DeleteProject
-	uiProviderMu.RUnlock()
-	if fn == nil || projectID == nil {
-		return C.bool(false)
-	}
-	return C.bool(fn(C.GoString(projectID)))
-}
-
-//export wb_go_ui_launch_project_json
-func wb_go_ui_launch_project_json(projectID *C.char, autoPaste C.bool) *C.char {
-	uiProviderMu.RLock()
-	fn := uiProvider.LaunchProjectJSON
-	uiProviderMu.RUnlock()
-	if fn == nil || projectID == nil {
-		return C.CString(`{"ok":false,"error":"unavailable"}`)
-	}
-	return C.CString(fn(C.GoString(projectID), bool(autoPaste)))
 }
 
 //export wb_go_ui_list_skills_json

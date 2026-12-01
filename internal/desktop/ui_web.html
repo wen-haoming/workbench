@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f9;
+  --sidebar: #eceef2;
+  --card: #ffffff;
+  --card-elevated: #fafbfc;
+  --border: rgba(15, 23, 42, 0.08);
+  --shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(15, 23, 42, 0.02);
+  --text: #0f172a;
+  --muted: #64748b;
+  --accent: #2563eb;
+  --accent-soft: rgba(37, 99, 235, 0.10);
+  --danger: #ef4444;
+  --danger-soft: rgba(239, 68, 68, 0.10);
+  --success: #10b981;
+  --success-soft: rgba(16, 185, 129, 0.12);
+  --warn: #f59e0b;
+  --warn-soft: rgba(245, 158, 11, 0.12);
+  --hover: rgba(15, 23, 42, 0.04);
+  --code-bg: #f8fafc;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131417;
+    --sidebar: #1a1b1f;
+    --card: #1e2025;
+    --card-elevated: #25272d;
+    --border: rgba(255, 255, 255, 0.08);
+    --shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #3b82f6;
+    --accent-soft: rgba(59, 130, 246, 0.16);
+    --danger: #f87171;
+    --danger-soft: rgba(248, 113, 113, 0.15);
+    --success: #34d399;
+    --success-soft: rgba(52, 211, 153, 0.14);
+    --warn: #fbbf24;
+    --warn-soft: rgba(251, 191, 36, 0.14);
+    --hover: rgba(255, 255, 255, 0.05);
+    --code-bg: #16171b;
+  }
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  font-size: 13px;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+.sidebar {
+  width: 210px;
+  flex-shrink: 0;
+  background: var(--sidebar);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  padding: 44px 12px 14px 12px;
+  -webkit-app-region: drag;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 18px 8px;
+}
+.brand-left { display: flex; align-items: center; gap: 9px; }
+.brand-logo {
+  width: 24px; height: 24px; border-radius: 6px;
+  background: linear-gradient(135deg, #0f172a, #1e293b);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  display: flex; align-items: center; justify-content: center;
+  color: #34d399; font-weight: 700; font-size: 12px; font-family: ui-monospace, monospace;
+}
+.brand-name { font-size: 15px; font-weight: 700; letter-spacing: -0.2px; }
+.brand-ver {
+  font-size: 10.5px; color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  background: var(--hover); padding: 2px 6px; border-radius: 99px;
+}
+.nav { display: flex; flex-direction: column; gap: 4px; -webkit-app-region: no-drag; }
+.nav-btn {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 11px; border-radius: 8px; border: none;
+  background: transparent; color: var(--text);
+  font-size: 13px; font-weight: 500; cursor: pointer; text-align: left;
+  transition: all 0.15s ease;
+}
+.nav-btn:hover { background: var(--hover); }
+.nav-btn.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.nav-btn svg { width: 16px; height: 16px; flex-shrink: 0; }
+.sidebar-spacer { flex: 1; }
+.toast {
+  font-size: 11.5px; line-height: 1.45; padding: 9px 11px; border-radius: 8px;
+  margin-bottom: 10px; background: var(--card); border: 1px solid var(--border);
+  box-shadow: var(--shadow); color: var(--success); display: none;
+  word-break: break-word; -webkit-app-region: no-drag;
+}
+.toast.error { color: var(--danger); border-color: var(--danger-soft); }
+.toast.show { display: block; }
+.stop-btn {
+  width: 100%; padding: 9px 12px; border-radius: 8px; border: none;
+  background: var(--danger); color: #fff; font-size: 12.5px; font-weight: 600;
+  cursor: pointer; -webkit-app-region: no-drag;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+}
+.stop-btn:hover { opacity: 0.92; }
+
+.main {
+  flex: 1; display: flex; flex-direction: column; overflow: hidden;
+  padding: 24px 26px 22px 26px;
+}
+.page { display: none; flex-direction: column; height: 100%; overflow: hidden; }
+.page.active { display: flex; }
+.page-header {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 16px; gap: 12px;
+}
+.page-title { font-size: 20px; font-weight: 700; letter-spacing: -0.3px; }
+.page-sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+.header-actions { display: flex; gap: 8px; flex-shrink: 0; }
+
+.btn {
+  padding: 6px 12px; border-radius: 7px; border: 1px solid var(--border);
+  background: var(--card); color: var(--text); font-size: 12px; font-weight: 500;
+  cursor: pointer; white-space: nowrap; box-shadow: var(--shadow);
+  transition: background 0.15s;
+}
+.btn:hover { background: var(--card-elevated); }
+.btn-primary { background: var(--accent); color: #fff; border-color: transparent; font-weight: 600; }
+.btn-primary:hover { opacity: 0.92; background: var(--accent); }
+.btn-danger { color: var(--danger); }
+.btn-danger:hover { background: var(--danger-soft); }
+
+.split { flex: 1; display: flex; gap: 16px; min-height: 0; }
+.left-col { width: 256px; flex-shrink: 0; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.search-input {
+  width: 100%; padding: 7px 11px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--card); color: var(--text);
+  font-size: 12.5px; outline: none; box-shadow: var(--shadow);
+}
+.search-input:focus { border-color: var(--accent); }
+.list-pane {
+  flex: 1; background: var(--card); border: 1px solid var(--border);
+  border-radius: 10px; box-shadow: var(--shadow);
+  overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 4px;
+}
+.detail-pane {
+  flex: 1; background: var(--card); border: 1px solid var(--border);
+  border-radius: 10px; box-shadow: var(--shadow); padding: 18px;
+  display: flex; flex-direction: column; min-width: 0; overflow: hidden;
+}
+.list-item {
+  padding: 10px 11px; border-radius: 8px; cursor: pointer;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  transition: background 0.12s;
+}
+.list-item:hover { background: var(--hover); }
+.list-item.active { background: var(--accent-soft); }
+.list-item-text { min-width: 0; flex: 1; }
+.list-item-top { display: flex; align-items: center; gap: 6px; }
+.list-item-title {
+  font-size: 13px; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.badge {
+  font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 99px;
+  background: var(--hover); color: var(--muted); flex-shrink: 0;
+}
+.badge.builtin { background: var(--success-soft); color: var(--success); }
+.badge.github { background: var(--accent-soft); color: var(--accent); }
+.list-item-sub {
+  font-size: 11px; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 3px;
+}
+
+.switch { position: relative; width: 32px; height: 18px; flex-shrink: 0; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.slider {
+  position: absolute; inset: 0; background: rgba(120, 120, 128, 0.32);
+  border-radius: 18px; transition: 0.2s; cursor: pointer;
+}
+.slider:before {
+  content: ""; position: absolute; height: 14px; width: 14px; left: 2px; bottom: 2px;
+  background: #fff; border-radius: 50%; transition: 0.2s;
+}
+input:checked + .slider { background: var(--success); }
+input:checked + .slider:before { transform: translateX(14px); }
+
+.skill-header {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding-bottom: 12px; border-bottom: 1px solid var(--border); margin-bottom: 12px;
+}
+.skill-title { font-size: 16px; font-weight: 700; }
+.skill-meta { font-size: 11px; color: var(--muted); margin-top: 4px; word-break: break-all; }
+.code-viewer {
+  flex: 1; background: var(--code-bg); border: 1px solid var(--border);
+  border-radius: 8px; padding: 14px 16px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px; line-height: 1.6; overflow: auto;
+  white-space: pre-wrap; word-break: break-word; user-select: text;
+}
+
+.cards-col { display: flex; flex-direction: column; gap: 14px; flex: 1; min-height: 0; overflow: auto; }
+.status-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.stat-card {
+  background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+  padding: 12px 14px; box-shadow: var(--shadow);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.stat-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+.dot.ok { background: var(--success); box-shadow: 0 0 0 3px var(--success-soft); }
+.dot.warn { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
+.dot.err { background: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
+.stat-title { font-size: 12.5px; font-weight: 600; }
+.stat-sub { font-size: 11px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.card {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: 10px; padding: 14px 16px; box-shadow: var(--shadow);
+}
+.card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.card-title { font-size: 13px; font-weight: 600; }
+.check-row {
+  display: flex; align-items: center; gap: 9px;
+  margin-bottom: 8px; font-size: 12.5px; cursor: pointer;
+}
+.path-line {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 11px; color: var(--muted); margin: 4px 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text;
+}
+
+.modal-backdrop {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45);
+  display: none; align-items: center; justify-content: center; z-index: 99;
+}
+.modal-backdrop.show { display: flex; }
+.modal {
+  width: 540px; max-width: 90vw; background: var(--card);
+  border: 1px solid var(--border); border-radius: 12px; padding: 18px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+  display: flex; flex-direction: column; gap: 12px;
+}
+.modal h3 { font-size: 15px; font-weight: 700; }
+.input-row { display: flex; gap: 8px; }
+.modal-preview {
+  max-height: 240px; overflow: auto; background: var(--code-bg);
+  border: 1px solid var(--border); border-radius: 8px; padding: 12px;
+  font-family: ui-monospace, SFMono-Regular, monospace; font-size: 11px;
+  white-space: pre-wrap; display: none;
+}
+.modal-preview.show { display: block; }
+</style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-left">
+        <div class="brand-logo">&gt;_</div>
+        <span class="brand-name">Workbench</span>
+      </div>
+      <span class="brand-ver" id="verBadge">v0.5.0</span>
+    </div>
+    <nav class="nav">
+      <button class="nav-btn active" data-page="skills" onclick="switchPage('skills', this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.9 5.8L20 10.7l-5.1 3.7L16.8 20 12 16.6 7.2 20l1.9-5.6L4 10.7l6.1-1.9L12 3z"/></svg>
+        Skill 中心
+      </button>
+      <button class="nav-btn" data-page="status" onclick="switchPage('status', this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        状态与安全
+      </button>
+    </nav>
+    <div class="sidebar-spacer"></div>
+    <div class="toast" id="toast"></div>
+    <button class="stop-btn" onclick="post({action:'emergencyStop'})">立即急停 (Stop)</button>
+  </aside>
+
+  <main class="main">
+    <!-- Page 1: Skill Hub -->
+    <section class="page active" id="page-skills">
+      <div class="page-header">
+        <div>
+          <div class="page-title">Skill 中心</div>
+          <div class="page-sub">插件级零污染技能集合：不写入 Gemini 列表，连上自动注入、断开即消失</div>
+        </div>
+        <div class="header-actions">
+          <button class="btn" onclick="post({action:'importLocalSkill'})">导入本地...</button>
+          <button class="btn btn-primary" onclick="openGithubModal()">GitHub 导入...</button>
+          <button class="btn" onclick="post({action:'openSkillsDir'})">目录</button>
+        </div>
+      </div>
+      <div class="split">
+        <div class="left-col">
+          <input class="search-input" type="text" id="skillSearch" placeholder="搜索 Skill..." oninput="renderSkills(skills)" />
+          <div class="list-pane" id="skillList"></div>
+        </div>
+        <div class="detail-pane">
+          <div class="skill-header">
+            <div>
+              <div class="skill-title" id="skillTitle">选择一个 Skill</div>
+              <div class="skill-meta" id="skillMeta">左侧开关控制是否自动注入到 MCP</div>
+            </div>
+            <button class="btn btn-danger" onclick="deleteSkill()">删除</button>
+          </div>
+          <div class="code-viewer" id="skillContent">暂无内容</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Page 2: Status & Safety -->
+    <section class="page" id="page-status">
+      <div class="page-header">
+        <div>
+          <div class="page-title">状态与安全</div>
+          <div class="page-sub">系统权限检测、MCP 接入参数与实时审计流</div>
+        </div>
+        <div class="header-actions">
+          <button class="btn" onclick="post({action:'refreshAll', notify:true})">刷新状态</button>
+        </div>
+      </div>
+      <div class="cards-col">
+        <div class="status-grid">
+          <div class="stat-card">
+            <div class="stat-left">
+              <span class="dot" id="dotTransport"></span>
+              <div>
+                <div class="stat-title">本地通信通道</div>
+                <div class="stat-sub" id="lblTransport">检测中...</div>
+              </div>
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-left">
+              <span class="dot" id="dotCdp"></span>
+              <div>
+                <div class="stat-title">Chrome 调试端口</div>
+                <div class="stat-sub" id="lblCdp">127.0.0.1:9222</div>
+              </div>
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-left">
+              <span class="dot" id="dotAx"></span>
+              <div>
+                <div class="stat-title">辅助功能权限</div>
+                <div class="stat-sub" id="lblAx">检测中...</div>
+              </div>
+            </div>
+            <button class="btn" onclick="post({action:'openAxSettings'})">设置</button>
+          </div>
+          <div class="stat-card">
+            <div class="stat-left">
+              <span class="dot" id="dotScreen"></span>
+              <div>
+                <div class="stat-title">屏幕录制权限</div>
+                <div class="stat-sub" id="lblScreen">检测中...</div>
+              </div>
+            </div>
+            <button class="btn" onclick="post({action:'openScreenSettings'})">设置</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><span class="card-title">安全控制与 MCP 接入</span></div>
+          <label class="check-row">
+            <input type="checkbox" id="chkAnyApp" onchange="post({action:'toggleAnyApp', enabled:this.checked})" />
+            <span>允许控制本机任意应用 (permissions.anyApp)</span>
+          </label>
+          <label class="check-row" style="margin-bottom:10px;">
+            <input type="checkbox" id="chkHud" onchange="post({action:'toggleHud', enabled:this.checked})" />
+            <span>AI 操控时显示顶部悬浮状态条与点击高亮</span>
+          </label>
+          <div class="path-line" id="lblBinary">程序：-</div>
+          <div class="path-line" id="lblConfig">配置：-</div>
+          <div class="header-actions" style="margin-top:10px;">
+            <button class="btn" onclick="copyText(state.geminiMcpCopy, '已复制 Gemini MCP 参数')">复制 Gemini 参数</button>
+            <button class="btn" onclick="copyText(state.mcpJsonSnippet, '已复制 MCP JSON')">复制 MCP JSON</button>
+            <button class="btn" onclick="post({action:'openRuntimeDir'})">打开数据目录</button>
+          </div>
+        </div>
+
+        <div class="card" style="flex:1; display:flex; flex-direction:column; min-height:140px;">
+          <div class="card-head">
+            <span class="card-title">实时操作审计（最近 20 条）</span>
+            <button class="btn" onclick="post({action:'openLogFile'})">打开完整日志</button>
+          </div>
+          <div class="code-viewer" id="auditLog" style="min-height:80px;">暂无审计记录。</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="modal-backdrop" id="ghModal">
+    <div class="modal">
+      <h3>从 GitHub URL 导入 Skill</h3>
+      <div style="font-size:12px; color:var(--muted);">仅支持公开 GitHub / Gist 的 SKILL.md 链接，拉取后先预览确认再保存到本机。</div>
+      <div class="input-row">
+        <input class="search-input" type="text" id="ghUrlInput" placeholder="粘贴 GitHub SKILL.md 链接" />
+        <button class="btn" onclick="previewGithubSkill()">拉取预览</button>
+      </div>
+      <div id="ghMeta" style="font-size:11.5px; color:var(--muted); display:none;"></div>
+      <div class="modal-preview" id="ghPreview"></div>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button class="btn" onclick="closeGithubModal()">取消</button>
+        <button class="btn btn-primary" id="ghConfirmBtn" style="display:none;" onclick="confirmGithubImport()">确认导入</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+let state = {};
+let skills = [];
+let selectedSkillName = "";
+let pendingRemoteSkill = null;
+
+function post(payload) {
+  if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.wb) {
+    window.webkit.messageHandlers.wb.postMessage(payload);
+  }
+}
+
+function showToast(msg, isError) {
+  const el = document.getElementById('toast');
+  el.textContent = msg || '';
+  el.className = 'toast show' + (isError ? ' error' : '');
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => { el.className = 'toast'; }, 2800);
+}
+
+function switchPage(name, btn) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('page-' + name).classList.add('active');
+  if (btn) btn.classList.add('active');
+  post({action: 'refreshAll'});
+}
+
+function renderState(st) {
+  state = st || {};
+  document.getElementById('verBadge').textContent = 'v' + (st.version || '0.5.0');
+
+  document.getElementById('dotTransport').className = 'dot ' + (st.transport === 'uds' ? 'ok' : 'warn');
+  document.getElementById('lblTransport').textContent = st.transport === 'uds' ? 'UDS 亚毫秒直连' : '文件队列兼容模式';
+
+  document.getElementById('dotAx').className = 'dot ' + (st.accessibility ? 'ok' : 'err');
+  document.getElementById('lblAx').textContent = st.accessibility ? '已授权' : '未授权';
+
+  document.getElementById('dotScreen').className = 'dot ' + (st.screenCapture ? 'ok' : 'warn');
+  document.getElementById('lblScreen').textContent = st.screenCapture ? '已授权' : '未授权';
+
+  document.getElementById('dotCdp').className = 'dot ' + (st.chromeCDP ? 'ok' : '');
+  document.getElementById('lblCdp').textContent = st.chromeCDP ? '127.0.0.1:9222 已连接' : '127.0.0.1:9222 未连接';
+
+  document.getElementById('chkAnyApp').checked = !!st.anyApp;
+  document.getElementById('chkHud').checked = !!st.hudEnabled;
+  document.getElementById('lblBinary').textContent = '程序：' + (st.binaryPath || '-');
+  document.getElementById('lblConfig').textContent = '配置：' + (st.configPath || '-');
+
+  const lines = st.auditLines || [];
+  document.getElementById('auditLog').textContent = lines.length ? lines.join('\n') : '暂无审计记录。';
+}
+
+function renderSkills(list) {
+  skills = Array.isArray(list) ? list : [];
+  const q = (document.getElementById('skillSearch').value || '').trim().toLowerCase();
+  const box = document.getElementById('skillList');
+  box.innerHTML = '';
+
+  const filtered = skills.filter(s => {
+    if (!q) return true;
+    return (s.name || '').toLowerCase().includes(q) || (s.description || '').toLowerCase().includes(q);
+  });
+
+  filtered.forEach(s => {
+    const div = document.createElement('div');
+    div.className = 'list-item' + (s.name === selectedSkillName ? ' active' : '');
+    div.onclick = (e) => {
+      if (e.target.closest('.switch')) return;
+      selectSkill(s.name);
+    };
+    const badge = s.builtIn
+      ? '<span class="badge builtin">内置</span>'
+      : (s.sourceUrl ? '<span class="badge github">GitHub</span>' : '<span class="badge">本地</span>');
+    const sub = s.description || (s.enabled ? '已启用 · 自动注入 MCP' : '已停用');
+    div.innerHTML = `
+      <div class="list-item-text">
+        <div class="list-item-top">
+          <span class="list-item-title">${esc(s.name)}</span>
+          ${badge}
+        </div>
+        <div class="list-item-sub">${esc(sub)}</div>
+      </div>
+      <label class="switch">
+        <input type="checkbox" ${s.enabled ? 'checked' : ''} onchange="post({action:'toggleSkill', name:'${escAttr(s.name)}', enabled:this.checked})" />
+        <span class="slider"></span>
+      </label>`;
+    box.appendChild(div);
+  });
+
+  if (!selectedSkillName && skills.length > 0) {
+    selectSkill(skills[0].name);
+  }
+}
+
+function selectSkill(name) {
+  selectedSkillName = name;
+  post({action: 'readSkill', name: name});
+  document.querySelectorAll('#skillList .list-item').forEach(el => {
+    const t = el.querySelector('.list-item-title');
+    if (t) el.classList.toggle('active', t.textContent === selectedSkillName);
+  });
+}
+
+function renderSkillDetail(info) {
+  if (!info || !info.name) return;
+  document.getElementById('skillTitle').textContent = info.name;
+  const src = info.sourceUrl || (info.builtIn ? '插件内置' : '本地导入');
+  const sha = info.sha256 ? info.sha256.slice(0, 12) : '-';
+  document.getElementById('skillMeta').textContent = `${src} · sha256:${sha}`;
+  document.getElementById('skillContent').textContent = info.content || '';
+}
+
+function deleteSkill() {
+  if (selectedSkillName) post({action: 'deleteSkill', name: selectedSkillName});
+}
+
+function openGithubModal() {
+  pendingRemoteSkill = null;
+  document.getElementById('ghUrlInput').value = '';
+  document.getElementById('ghMeta').style.display = 'none';
+  document.getElementById('ghPreview').className = 'modal-preview';
+  document.getElementById('ghConfirmBtn').style.display = 'none';
+  document.getElementById('ghModal').className = 'modal-backdrop show';
+}
+function closeGithubModal() { document.getElementById('ghModal').className = 'modal-backdrop'; }
+function previewGithubSkill() {
+  const url = document.getElementById('ghUrlInput').value.trim();
+  if (!url) return;
+  post({action: 'previewRemoteSkill', url});
+}
+function onRemoteSkillPreview(prev) {
+  if (!prev || !prev.ok) {
+    showToast((prev && prev.error) || '拉取失败', true);
+    return;
+  }
+  pendingRemoteSkill = prev;
+  const meta = document.getElementById('ghMeta');
+  meta.textContent = `名称: ${prev.name || '(未命名)'} · sha256: ${(prev.sha256 || '').slice(0, 16)}`;
+  meta.style.display = 'block';
+  const pv = document.getElementById('ghPreview');
+  pv.textContent = prev.content || '';
+  pv.className = 'modal-preview show';
+  document.getElementById('ghConfirmBtn').style.display = 'inline-block';
+}
+function confirmGithubImport() {
+  if (!pendingRemoteSkill) return;
+  post({
+    action: 'installSkill',
+    name: pendingRemoteSkill.name || '',
+    sourceUrl: pendingRemoteSkill.resolvedUrl || '',
+    content: pendingRemoteSkill.content || ''
+  });
+  closeGithubModal();
+}
+
+function copyText(text, msg) {
+  if (text) post({action: 'copyText', text, msg});
+}
+function esc(s) { return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function escAttr(s) { return String(s || '').replace(/'/g, "\\'"); }
+
+window.addEventListener('DOMContentLoaded', () => post({action: 'refreshAll'}));
+</script>
+</body>
+</html>

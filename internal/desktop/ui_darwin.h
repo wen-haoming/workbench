@@ -10,7 +10,10 @@ extern "C" {
 // Called by wb_app_run_loop on main thread to register NSApplicationDelegate & NSStatusItem.
 void wb_ui_setup(void);
 
-// Opens (or brings to front) the modern 3-page Workbench Control Center window.
+// Sets the embedded HTML content for the WKWebView Control Center.
+void wb_ui_set_html(const char* html);
+
+// Opens (or brings to front) the modern Workbench Control Center window.
 void wb_ui_show_window(void);
 
 // Controls whether the floating AI-control HUD pill & click flash are enabled.
@@ -22,12 +25,6 @@ extern char* wb_go_ui_get_state_json(void);
 extern void wb_go_ui_toggle_any_app(bool enabled);
 extern void wb_go_ui_toggle_hud(bool enabled);
 extern void wb_go_ui_emergency_stop(void);
-
-// Project Launcher callbacks
-extern char* wb_go_ui_list_projects_json(void);
-extern char* wb_go_ui_save_project_json(char* project_json);
-extern bool wb_go_ui_delete_project(char* project_id);
-extern char* wb_go_ui_launch_project_json(char* project_id, bool auto_paste);
 
 // Skill Hub callbacks
 extern char* wb_go_ui_list_skills_json(void);

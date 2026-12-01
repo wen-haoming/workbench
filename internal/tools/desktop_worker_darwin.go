@@ -168,37 +168,6 @@ func RunDesktopWorker(ctx context.Context, cfg *config.AppConfig) error {
 			desktop.SetHUDEnabled(enabled)
 		},
 		EmergencyStop: triggerEmergencyStop,
-		ListProjectsJSON: func() string {
-			items := ListProjects(cfg)
-			b, _ := json.Marshal(items)
-			return string(b)
-		},
-		SaveProjectJSON: func(projectJSON string) string {
-			var card ProjectCard
-			if err := json.Unmarshal([]byte(projectJSON), &card); err != nil {
-				b, _ := json.Marshal(map[string]any{"ok": false, "error": err.Error()})
-				return string(b)
-			}
-			saved, err := SaveProject(cfg, card)
-			if err != nil {
-				b, _ := json.Marshal(map[string]any{"ok": false, "error": err.Error()})
-				return string(b)
-			}
-			b, _ := json.Marshal(map[string]any{"ok": true, "project": saved})
-			return string(b)
-		},
-		DeleteProject: func(id string) bool {
-			return DeleteProject(cfg, id) == nil
-		},
-		LaunchProjectJSON: func(id string, autoPaste bool) string {
-			msg, err := LaunchProjectInGemini(cfg, id, autoPaste)
-			if err != nil {
-				b, _ := json.Marshal(map[string]any{"ok": false, "error": err.Error()})
-				return string(b)
-			}
-			b, _ := json.Marshal(map[string]any{"ok": true, "message": msg})
-			return string(b)
-		},
 		ListSkillsJSON: func() string {
 			items, err := ListLocalSkills(cfg, true)
 			if err != nil {
