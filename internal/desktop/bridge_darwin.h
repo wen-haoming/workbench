@@ -45,7 +45,11 @@ bool wb_ax_click_menu_path(int pid, const char** items, int count, char* err_buf
 // Core Graphics cursor, input & emergency stop
 bool wb_cg_get_cursor_pos(double* out_x, double* out_y);
 bool wb_cg_warp_cursor(double screen_x, double screen_y);
+bool wb_cg_hover(double screen_x, double screen_y);
 bool wb_cg_click(double screen_x, double screen_y);
+bool wb_cg_double_click(double screen_x, double screen_y);
+bool wb_cg_right_click(double screen_x, double screen_y);
+bool wb_cg_drag(double from_x, double from_y, double to_x, double to_y);
 bool wb_cg_type_unicode(const uint16_t* utf16, int length);
 bool wb_cg_press_key(uint16_t keycode, uint64_t flags);
 bool wb_cg_press_key_pid(int pid, uint16_t keycode, uint64_t flags);

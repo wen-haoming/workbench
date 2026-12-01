@@ -758,6 +758,15 @@ bool wb_cg_warp_cursor(double screen_x, double screen_y) {
     return err == kCGErrorSuccess;
 }
 
+bool wb_cg_hover(double screen_x, double screen_y) {
+    CGPoint pt = CGPointMake(screen_x, screen_y);
+    CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+    CGEventRef move = CGEventCreateMouseEvent(src, kCGEventMouseMoved, pt, kCGMouseButtonLeft);
+    if (move) { CGEventPost(kCGHIDEventTap, move); CFRelease(move); }
+    if (src) CFRelease(src);
+    return move != NULL;
+}
+
 bool wb_cg_click(double screen_x, double screen_y) {
     CGPoint pt = CGPointMake(screen_x, screen_y);
     CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
@@ -770,6 +779,80 @@ bool wb_cg_click(double screen_x, double screen_y) {
     if (up) { CGEventPost(kCGHIDEventTap, up); CFRelease(up); }
     if (src) CFRelease(src);
     return down != NULL && up != NULL;
+}
+
+bool wb_cg_double_click(double screen_x, double screen_y) {
+    CGPoint pt = CGPointMake(screen_x, screen_y);
+    CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+    CGEventRef move = CGEventCreateMouseEvent(src, kCGEventMouseMoved, pt, kCGMouseButtonLeft);
+    if (move) { CGEventPost(kCGHIDEventTap, move); CFRelease(move); }
+    bool ok = true;
+    for (int clickState = 1; clickState <= 2; clickState++) {
+        CGEventRef down = CGEventCreateMouseEvent(src, kCGEventLeftMouseDown, pt, kCGMouseButtonLeft);
+        CGEventRef up = CGEventCreateMouseEvent(src, kCGEventLeftMouseUp, pt, kCGMouseButtonLeft);
+        if (!down || !up) {
+            if (down) CFRelease(down);
+            if (up) CFRelease(up);
+            ok = false;
+            break;
+        }
+        CGEventSetIntegerValueField(down, kCGMouseEventClickState, clickState);
+        CGEventSetIntegerValueField(up, kCGMouseEventClickState, clickState);
+        CGEventPost(kCGHIDEventTap, down);
+        usleep(15000);
+        CGEventPost(kCGHIDEventTap, up);
+        CFRelease(down);
+        CFRelease(up);
+        if (clickState == 1) usleep(25000);
+    }
+    if (src) CFRelease(src);
+    return ok;
+}
+
+bool wb_cg_right_click(double screen_x, double screen_y) {
+    CGPoint pt = CGPointMake(screen_x, screen_y);
+    CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+    CGEventRef move = CGEventCreateMouseEvent(src, kCGEventMouseMoved, pt, kCGMouseButtonRight);
+    CGEventRef down = CGEventCreateMouseEvent(src, kCGEventRightMouseDown, pt, kCGMouseButtonRight);
+    CGEventRef up = CGEventCreateMouseEvent(src, kCGEventRightMouseUp, pt, kCGMouseButtonRight);
+    if (move) { CGEventPost(kCGHIDEventTap, move); CFRelease(move); }
+    if (down) { CGEventPost(kCGHIDEventTap, down); CFRelease(down); }
+    usleep(20000);
+    if (up) { CGEventPost(kCGHIDEventTap, up); CFRelease(up); }
+    if (src) CFRelease(src);
+    return down != NULL && up != NULL;
+}
+
+bool wb_cg_drag(double from_x, double from_y, double to_x, double to_y) {
+    CGPoint startPt = CGPointMake(from_x, from_y);
+    CGPoint endPt = CGPointMake(to_x, to_y);
+    CGEventSourceRef src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+    CGEventRef move = CGEventCreateMouseEvent(src, kCGEventMouseMoved, startPt, kCGMouseButtonLeft);
+    CGEventRef down = CGEventCreateMouseEvent(src, kCGEventLeftMouseDown, startPt, kCGMouseButtonLeft);
+    if (!down) {
+        if (move) CFRelease(move);
+        if (src) CFRelease(src);
+        return false;
+    }
+    if (move) { CGEventPost(kCGHIDEventTap, move); CFRelease(move); }
+    usleep(15000);
+    CGEventPost(kCGHIDEventTap, down);
+    CFRelease(down);
+    usleep(25000);
+
+    const int steps = 10;
+    for (int i = 1; i <= steps; i++) {
+        double t = (double)i / (double)steps;
+        CGPoint cur = CGPointMake(from_x + (to_x - from_x) * t, from_y + (to_y - from_y) * t);
+        CGEventRef drag = CGEventCreateMouseEvent(src, kCGEventLeftMouseDragged, cur, kCGMouseButtonLeft);
+        if (drag) { CGEventPost(kCGHIDEventTap, drag); CFRelease(drag); }
+        usleep(12000);
+    }
+
+    CGEventRef up = CGEventCreateMouseEvent(src, kCGEventLeftMouseUp, endPt, kCGMouseButtonLeft);
+    if (up) { CGEventPost(kCGHIDEventTap, up); CFRelease(up); }
+    if (src) CFRelease(src);
+    return up != NULL;
 }
 
 bool wb_cg_type_unicode(const uint16_t* utf16, int length) {

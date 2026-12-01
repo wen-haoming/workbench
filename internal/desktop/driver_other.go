@@ -33,7 +33,11 @@ func AXFocus(_ int, _ uint32, _ []int) error                       { return unsu
 func AXClickMenu(_ int, _ []string) error                          { return unsupported() }
 func CGGetCursorPos() (float64, float64, bool)                     { return 0, 0, false }
 func CGWarpCursor(_, _ float64) bool                               { return false }
+func CGHover(_, _ float64) error                                   { return unsupported() }
 func CGClick(_, _ float64) error                                   { return unsupported() }
+func CGDoubleClick(_, _ float64) error                             { return unsupported() }
+func CGRightClick(_, _ float64) error                              { return unsupported() }
+func CGDrag(_, _, _, _ float64) error                              { return unsupported() }
 func CGTypeUnicode(_ string) error                                 { return unsupported() }
 func CGScroll(_, _ float64, _ string) error                        { return unsupported() }
 func CGPressKey(_ string) error                                    { return unsupported() }

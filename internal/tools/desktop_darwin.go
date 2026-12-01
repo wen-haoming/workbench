@@ -35,6 +35,7 @@ type desktopSnapshot struct {
 }
 
 type desktopState struct {
+	execMu    sync.Mutex // serializes mutating desktop operations under concurrent MCP calls
 	mu        sync.Mutex
 	stopped   bool
 	cancelCur context.CancelFunc
@@ -51,7 +52,9 @@ type desktopActionStep struct {
 	MenuPath        []string `json:"menuPath,omitempty"`
 	X               *float64 `json:"x,omitempty"`
 	Y               *float64 `json:"y,omitempty"`
-	CoordSpace      string   `json:"coordSpace,omitempty"` // "window" (default) or "screenshot"
+	ToX             *float64 `json:"toX,omitempty"`
+	ToY             *float64 `json:"toY,omitempty"`
+	CoordSpace      string   `json:"coordSpace,omitempty"` // "window" (default), "screenshot", or "normalized" (0-1000)
 	ForceCoordinate bool     `json:"forceCoordinate,omitempty"`
 	Replace         bool     `json:"replace,omitempty"`
 	Submit          bool     `json:"submit,omitempty"`
@@ -65,7 +68,9 @@ type desktopActionRequest struct {
 	Steps              []desktopActionStep `json:"steps"`
 	IncludeScreenshot  bool                `json:"includeScreenshot,omitempty"`
 	AnnotateScreenshot bool                `json:"annotateScreenshot,omitempty"`
+	ImageMaxEdge       int                 `json:"imageMaxEdge,omitempty"`
 	ConfirmRisky       bool                `json:"confirmRisky,omitempty"`
+	DiffOnly           bool                `json:"diffOnly,omitempty"`
 }
 
 func (d *Dispatcher) initDesktopState() {
@@ -242,6 +247,9 @@ func (d *Dispatcher) desktopWindows(app string, pidPtr *int) mcp.CallToolResult 
 }
 
 func (d *Dispatcher) desktopOpen(ctx context.Context, app string, inspect bool) mcp.CallToolResult {
+	d.desktop.execMu.Lock()
+	defer d.desktop.execMu.Unlock()
+
 	start := time.Now()
 	resolvedApp := resolveAppID(app)
 	auditArgs := map[string]any{"app": resolvedApp, "inspect": inspect}
@@ -429,7 +437,7 @@ func (d *Dispatcher) storeSnapshot(bundleID string, res *desktop.InspectResult) 
 	return snap
 }
 
-func (d *Dispatcher) desktopInspect(_ context.Context, app string, pidPtr *int, windowID uint32, includeScreenshot, annotateScreenshot, includeOCR bool, query string) mcp.CallToolResult {
+func (d *Dispatcher) desktopInspect(_ context.Context, app string, pidPtr *int, windowID uint32, includeScreenshot, annotateScreenshot, includeOCR bool, query string, imageMaxEdge int) mcp.CallToolResult {
 	start := time.Now()
 	resolvedApp := resolveAppID(app)
 	auditArgs := map[string]any{"app": resolvedApp, "windowId": windowID, "query": query, "includeScreenshot": includeScreenshot, "annotateScreenshot": annotateScreenshot, "includeOCR": includeOCR}
@@ -511,16 +519,20 @@ func (d *Dispatcher) desktopInspect(_ context.Context, app string, pidPtr *int, 
 					pngData = marked
 				}
 			}
+			comp := compressScreenshotForMCP(pngData, shot.ScaleFactor, imageMaxEdge)
 			payload["screenshot"] = map[string]any{
-				"pixelWidth":  shot.PixelWidth,
-				"pixelHeight": shot.PixelHeight,
-				"scaleFactor": shot.ScaleFactor,
-				"annotated":   annotateScreenshot,
+				"pixelWidth":          comp.PixelWidth,
+				"pixelHeight":         comp.PixelHeight,
+				"originalPixelWidth":  comp.OriginalPixelWidth,
+				"originalPixelHeight": comp.OriginalPixelHeight,
+				"scaleFactor":         comp.ScaleFactor,
+				"mimeType":            comp.MimeType,
+				"annotated":           annotateScreenshot,
 			}
 			items = append(items, mcp.ContentItem{
 				Type:     "image",
-				MimeType: "image/png",
-				Data:     base64.StdEncoding.EncodeToString(pngData),
+				MimeType: comp.MimeType,
+				Data:     base64.StdEncoding.EncodeToString(comp.Data),
 			})
 		}
 	}
@@ -549,42 +561,12 @@ func (d *Dispatcher) desktopStop() mcp.CallToolResult {
 	return mcp.TextResult(string(out))
 }
 
-func diffInspect(before *desktopSnapshot, after *desktop.InspectResult) (string, string) {
-	if after == nil {
-		return "unconfirmed", "未能回读窗口控件树"
-	}
-	var changes []string
-	if before.Title != after.Title {
-		changes = append(changes, fmt.Sprintf("窗口标题变化: %q -> %q", before.Title, after.Title))
-	}
-	afterMap := make(map[string]desktop.ElementInfo, len(after.Elements))
-	for _, e := range after.Elements {
-		afterMap[e.ID] = e
-	}
-	if len(before.RawElements) != len(after.Elements) {
-		changes = append(changes, fmt.Sprintf("控件数量变化: %d -> %d", len(before.RawElements), len(after.Elements)))
-	}
-	for _, prev := range before.RawElements {
-		cur, ok := afterMap[prev.ID]
-		if !ok {
-			continue
-		}
-		if prev.Value != cur.Value {
-			changes = append(changes, fmt.Sprintf("%s(%s) 值变化: %q -> %q", prev.ID, prev.Name, prev.Value, cur.Value))
-		} else if prev.Name != cur.Name {
-			changes = append(changes, fmt.Sprintf("%s 名称变化: %q -> %q", prev.ID, prev.Name, cur.Name))
-		}
-		if len(changes) >= 5 {
-			break
-		}
-	}
-	if len(changes) > 0 {
-		return "observed_change", strings.Join(changes, "; ")
-	}
-	return "event_sent", "已发送操作事件，未检测到控件树值变化"
-}
+
 
 func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRequest) mcp.CallToolResult {
+	d.desktop.execMu.Lock()
+	defer d.desktop.execMu.Unlock()
+
 	start := time.Now()
 	resolvedApp := resolveAppID(req.App)
 	auditArgs := map[string]any{"app": resolvedApp, "snapshot": req.Snapshot, "stepCount": len(req.Steps)}
@@ -682,6 +664,39 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 		return err
 	}
 
+	doubleClickWithInstantRestore := func(x, y float64) error {
+		origX, origY, hasOrig := desktop.CGGetCursorPos()
+		desktop.FlashControlPoint(x, y)
+		err := desktop.CGDoubleClick(x, y)
+		if hasOrig {
+			desktop.CGWarpCursor(origX, origY)
+			lastRestoredX, lastRestoredY, hasLastRestored = origX, origY, true
+		}
+		return err
+	}
+
+	rightClickWithInstantRestore := func(x, y float64) error {
+		origX, origY, hasOrig := desktop.CGGetCursorPos()
+		desktop.FlashControlPoint(x, y)
+		err := desktop.CGRightClick(x, y)
+		if hasOrig {
+			desktop.CGWarpCursor(origX, origY)
+			lastRestoredX, lastRestoredY, hasLastRestored = origX, origY, true
+		}
+		return err
+	}
+
+	dragWithInstantRestore := func(fromX, fromY, toX, toY float64) error {
+		origX, origY, hasOrig := desktop.CGGetCursorPos()
+		desktop.FlashControlPoint(fromX, fromY)
+		err := desktop.CGDrag(fromX, fromY, toX, toY)
+		if hasOrig {
+			desktop.CGWarpCursor(origX, origY)
+			lastRestoredX, lastRestoredY, hasLastRestored = origX, origY, true
+		}
+		return err
+	}
+
 	scrollWithInstantRestore := func(x, y float64, dir string) error {
 		origX, origY, hasOrig := desktop.CGGetCursorPos()
 		err := desktop.CGScroll(x, y, dir)
@@ -692,10 +707,32 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 		return err
 	}
 
+	resolveTargetScreenPoint := func(elemID string, xPtr, yPtr *float64, coordSpace string) (float64, float64, error) {
+		if elemID != "" {
+			elem, ok := snap.Elements[elemID]
+			if !ok {
+				return 0, 0, fmt.Errorf("当前快照中未找到控件 %s", elemID)
+			}
+			if elem.Bounds == nil {
+				return 0, 0, fmt.Errorf("控件 %s 缺少坐标信息", elemID)
+			}
+			return elem.Bounds.X + elem.Bounds.Width/2, elem.Bounds.Y + elem.Bounds.Height/2, nil
+		}
+		if xPtr != nil && yPtr != nil {
+			lx, ly, err := resolveWindowPoint(*xPtr, *yPtr, coordSpace, snap.Bounds, snap.ScaleFactor)
+			if err != nil {
+				return 0, 0, err
+			}
+			return snap.Bounds.X + lx, snap.Bounds.Y + ly, nil
+		}
+		return 0, 0, fmt.Errorf("需要 element 或 x, y 坐标")
+	}
+
 	// Pre-activate window once upfront if any step needs foreground keyboard/mouse input
 	needsForeground := false
 	for _, s := range req.Steps {
 		if s.Action == "paste_text" || s.Action == "type" || s.Action == "press" ||
+			s.Action == "double_click" || s.Action == "right_click" || s.Action == "hover" || s.Action == "drag" ||
 			(s.Action == "click" && (s.Element == "" || s.ForceCoordinate)) {
 			needsForeground = true
 			break
@@ -822,13 +859,9 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 				}
 				stepErr = clickWithInstantRestore(cx, cy)
 			} else if step.X != nil && step.Y != nil {
-				lx, ly := *step.X, *step.Y
-				if step.CoordSpace == "screenshot" && snap.ScaleFactor > 0 {
-					lx = lx / snap.ScaleFactor
-					ly = ly / snap.ScaleFactor
-				}
-				if lx < 0 || ly < 0 || lx > snap.Bounds.Width || ly > snap.Bounds.Height {
-					stepErr = fmt.Errorf("点击坐标 (%.1f, %.1f) 超出目标窗口范围 (%.0fx%.0f)", lx, ly, snap.Bounds.Width, snap.Bounds.Height)
+				lx, ly, err := resolveWindowPoint(*step.X, *step.Y, step.CoordSpace, snap.Bounds, snap.ScaleFactor)
+				if err != nil {
+					stepErr = err
 					break
 				}
 				sx := snap.Bounds.X + lx
@@ -846,6 +879,64 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 			} else {
 				stepErr = fmt.Errorf("click 需要 element 或 x, y 坐标")
 			}
+
+		case "double_click", "right_click":
+			sx, sy, err := resolveTargetScreenPoint(step.Element, step.X, step.Y, step.CoordSpace)
+			if err != nil {
+				stepErr = err
+				break
+			}
+			if desktop.IsPointOccluded(snap.WindowID, sx, sy) {
+				if ensureFrontmost(snap.PID) {
+					foregroundActivated = true
+				}
+				if desktop.IsPointOccluded(snap.WindowID, sx, sy) {
+					stepErr = fmt.Errorf("目标坐标 (%.0f, %.0f) 被其他窗口遮挡", sx, sy)
+					break
+				}
+			}
+			if step.Action == "double_click" {
+				stepErr = doubleClickWithInstantRestore(sx, sy)
+			} else {
+				stepErr = rightClickWithInstantRestore(sx, sy)
+			}
+
+		case "hover":
+			sx, sy, err := resolveTargetScreenPoint(step.Element, step.X, step.Y, step.CoordSpace)
+			if err != nil {
+				stepErr = err
+				break
+			}
+			if ensureFrontmost(snap.PID) {
+				foregroundActivated = true
+			}
+			desktop.FlashControlPoint(sx, sy)
+			stepErr = desktop.CGHover(sx, sy)
+			if stepErr == nil {
+				lastRestoredX, lastRestoredY, hasLastRestored = sx, sy, true
+			}
+
+		case "drag":
+			fromX, fromY, err := resolveTargetScreenPoint(step.Element, step.X, step.Y, step.CoordSpace)
+			if err != nil {
+				stepErr = err
+				break
+			}
+			if step.ToX == nil || step.ToY == nil {
+				stepErr = fmt.Errorf("drag 需要 toX 和 toY 目标坐标")
+				break
+			}
+			toLX, toLY, err := resolveWindowPoint(*step.ToX, *step.ToY, step.CoordSpace, snap.Bounds, snap.ScaleFactor)
+			if err != nil {
+				stepErr = err
+				break
+			}
+			toX := snap.Bounds.X + toLX
+			toY := snap.Bounds.Y + toLY
+			if ensureFrontmost(snap.PID) {
+				foregroundActivated = true
+			}
+			stepErr = dragWithInstantRestore(fromX, fromY, toX, toY)
 
 		case "set_value":
 			elem, ok := snap.Elements[step.Element]
@@ -1084,7 +1175,12 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 	if newSnapID != "" {
 		payload["snapshot"] = newSnapID
 		payload["title"] = afterRes.Title
-		payload["elements"] = afterRes.Elements
+		if req.DiffOnly {
+			payload["diff"] = computeInspectDiff(snap, afterRes)
+			payload["totalElements"] = len(afterRes.Elements)
+		} else {
+			payload["elements"] = afterRes.Elements
+		}
 	}
 
 	var items []mcp.ContentItem
@@ -1100,16 +1196,20 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 					pngData = marked
 				}
 			}
+			comp := compressScreenshotForMCP(pngData, shot.ScaleFactor, req.ImageMaxEdge)
 			payload["screenshot"] = map[string]any{
-				"pixelWidth":  shot.PixelWidth,
-				"pixelHeight": shot.PixelHeight,
-				"scaleFactor": shot.ScaleFactor,
-				"annotated":   req.AnnotateScreenshot,
+				"pixelWidth":          comp.PixelWidth,
+				"pixelHeight":         comp.PixelHeight,
+				"originalPixelWidth":  comp.OriginalPixelWidth,
+				"originalPixelHeight": comp.OriginalPixelHeight,
+				"scaleFactor":         comp.ScaleFactor,
+				"mimeType":            comp.MimeType,
+				"annotated":           req.AnnotateScreenshot,
 			}
 			items = append(items, mcp.ContentItem{
 				Type:     "image",
-				MimeType: "image/png",
-				Data:     base64.StdEncoding.EncodeToString(pngData),
+				MimeType: comp.MimeType,
+				Data:     base64.StdEncoding.EncodeToString(comp.Data),
 			})
 		}
 	}
@@ -1122,6 +1222,9 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 
 // calculatorAdd drives native macOS Calculator via Go cgo Accessibility and reads back the display value.
 func (d *Dispatcher) calculatorAdd(ctx context.Context, left, right int) mcp.CallToolResult {
+	d.desktop.execMu.Lock()
+	defer d.desktop.execMu.Unlock()
+
 	start := time.Now()
 	auditArgs := map[string]any{"left": left, "right": right}
 	if left < 0 || left > 999 || right < 0 || right > 999 {

@@ -154,6 +154,7 @@ func RunDesktopWorker(ctx context.Context, cfg *config.AppConfig) error {
 				"geminiMcpCopy":  geminiCopy,
 				"mcpJsonSnippet": string(mcpBytes),
 				"auditLines":     readRecentAuditLines(cfg.LogFile, 20),
+				"auditEntries":   readRecentAuditEntries(cfg.LogFile, 50),
 			}
 			b, _ := json.Marshal(payload)
 			return string(b)
@@ -414,6 +415,89 @@ func readRecentAuditLines(logFile string, maxLines int) []string {
 		} else {
 			out = append(out, fmt.Sprintf("%s  %-16s  %-22s  %6s  %s", ts, op, "-", durMs, status))
 		}
+	}
+	return out
+}
+
+type uiAuditEntry struct {
+	Time       string `json:"time"`
+	Operation  string `json:"operation"`
+	Target     string `json:"target"`
+	DurationMs int64  `json:"durationMs"`
+	OK         bool   `json:"ok"`
+	Error      string `json:"error,omitempty"`
+}
+
+func readRecentAuditEntries(logFile string, maxLines int) []uiAuditEntry {
+	if logFile == "" || maxLines <= 0 {
+		return []uiAuditEntry{}
+	}
+	f, err := os.Open(logFile)
+	if err != nil {
+		return []uiAuditEntry{}
+	}
+	defer f.Close()
+
+	if st, err := f.Stat(); err == nil && st.Size() > 131072 {
+		_, _ = f.Seek(-131072, io.SeekEnd)
+	}
+	var rawLines []string
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 16*1024), 256*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line != "" {
+			rawLines = append(rawLines, line)
+		}
+	}
+	if len(rawLines) > maxLines {
+		rawLines = rawLines[len(rawLines)-maxLines:]
+	}
+
+	out := make([]uiAuditEntry, 0, len(rawLines))
+	for i := len(rawLines) - 1; i >= 0; i-- {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(rawLines[i]), &rec); err != nil {
+			continue
+		}
+		ts, _ := rec["timestamp"].(string)
+		if t, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+			ts = t.Local().Format("15:04:05")
+		} else if len(ts) >= 19 {
+			ts = ts[11:19]
+		}
+		op, _ := rec["operation"].(string)
+		if op == "" {
+			op, _ = rec["tool"].(string)
+		}
+		target := ""
+		if args, ok := rec["args"].(map[string]any); ok {
+			for _, k := range []string{"app", "url", "name", "filePath", "directoryPath", "taskName"} {
+				if v, ok := args[k].(string); ok && v != "" {
+					target = v
+					break
+				}
+			}
+		}
+		isOK := true
+		errMsg, _ := rec["error"].(string)
+		if okVal, ok := rec["ok"].(bool); ok && !okVal {
+			isOK = false
+		} else if errMsg != "" {
+			isOK = false
+		}
+		var durMs int64
+		if d, ok := rec["durationMs"].(float64); ok && d > 0 {
+			durMs = int64(d)
+		}
+		out = append(out, uiAuditEntry{
+			Time:       ts,
+			Operation:  op,
+			Target:     target,
+			DurationMs: durMs,
+			OK:         isOK,
+			Error:      errMsg,
+		})
 	}
 	return out
 }

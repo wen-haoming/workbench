@@ -245,10 +245,42 @@ func CGWarpCursor(screenX, screenY float64) bool {
 	return bool(C.wb_cg_warp_cursor(C.double(screenX), C.double(screenY)))
 }
 
+// CGHover moves the mouse cursor to screen point coordinates (screenX, screenY) firing hover events.
+func CGHover(screenX, screenY float64) error {
+	if !bool(C.wb_cg_hover(C.double(screenX), C.double(screenY))) {
+		return errors.New("CoreGraphics 悬停事件发送失败")
+	}
+	return nil
+}
+
 // CGClick clicks at screen point coordinates (screenX, screenY).
 func CGClick(screenX, screenY float64) error {
 	if !bool(C.wb_cg_click(C.double(screenX), C.double(screenY))) {
 		return errors.New("CoreGraphics 点击事件发送失败")
+	}
+	return nil
+}
+
+// CGDoubleClick double-clicks at screen point coordinates (screenX, screenY).
+func CGDoubleClick(screenX, screenY float64) error {
+	if !bool(C.wb_cg_double_click(C.double(screenX), C.double(screenY))) {
+		return errors.New("CoreGraphics 双击事件发送失败")
+	}
+	return nil
+}
+
+// CGRightClick right-clicks at screen point coordinates (screenX, screenY).
+func CGRightClick(screenX, screenY float64) error {
+	if !bool(C.wb_cg_right_click(C.double(screenX), C.double(screenY))) {
+		return errors.New("CoreGraphics 右键点击事件发送失败")
+	}
+	return nil
+}
+
+// CGDrag drags with the left mouse button from (fromX, fromY) to (toX, toY).
+func CGDrag(fromX, fromY, toX, toY float64) error {
+	if !bool(C.wb_cg_drag(C.double(fromX), C.double(fromY), C.double(toX), C.double(toY))) {
+		return errors.New("CoreGraphics 拖拽事件发送失败")
 	}
 	return nil
 }

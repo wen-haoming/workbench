@@ -51,7 +51,8 @@ func run(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("workbench", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	configPath := fs.String("config", "", "Path to config.json")
-	toolName := fs.String("tool-name", "workbench", "Exposed MCP tool name (default: workbench)")
+	toolName := fs.String("tool-name", "workbench", "Exposed MCP tool name in single-tool mode (default: workbench)")
+	toolMode := fs.String("tool-mode", "domain", "MCP tool exposure mode: domain (default, split tools) or single (legacy unified workbench tool)")
 	desktopWorker := fs.Bool("desktop-worker", false, "Run the macOS graphical desktop helper")
 	browserWorker := fs.Bool("browser-worker", false, "Run optional background browser queue worker")
 	showVersion := fs.Bool("version", false, "Print version and exit")
@@ -196,7 +197,17 @@ func run(ctx context.Context, args []string) error {
 		dispatcher := tools.NewDispatcher(cfg, logger)
 		dispatcher.SetToolName(*toolName)
 		srv := mcp.NewServer("Workbench", version)
-		srv.RegisterTool(dispatcher.ToolDefinition(), dispatcher.Execute)
+		toolNameExplicit := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "tool-name" {
+				toolNameExplicit = true
+			}
+		})
+		if *toolMode == "single" || (toolNameExplicit && *toolMode == "domain" && *toolName != "workbench") {
+			srv.RegisterTool(dispatcher.ToolDefinition(), dispatcher.Execute)
+		} else {
+			dispatcher.RegisterDomainTools(srv)
+		}
 		return srv.Serve(ctx, os.Stdin, os.Stdout)
 	}
 

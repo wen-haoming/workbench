@@ -22,6 +22,8 @@ type desktopActionStep struct {
 	MenuPath        []string `json:"menuPath,omitempty"`
 	X               *float64 `json:"x,omitempty"`
 	Y               *float64 `json:"y,omitempty"`
+	ToX             *float64 `json:"toX,omitempty"`
+	ToY             *float64 `json:"toY,omitempty"`
 	CoordSpace      string   `json:"coordSpace,omitempty"`
 	ForceCoordinate bool     `json:"forceCoordinate,omitempty"`
 	Replace         bool     `json:"replace,omitempty"`
@@ -36,7 +38,9 @@ type desktopActionRequest struct {
 	Steps              []desktopActionStep `json:"steps"`
 	IncludeScreenshot  bool                `json:"includeScreenshot,omitempty"`
 	AnnotateScreenshot bool                `json:"annotateScreenshot,omitempty"`
+	ImageMaxEdge       int                 `json:"imageMaxEdge,omitempty"`
 	ConfirmRisky       bool                `json:"confirmRisky,omitempty"`
+	DiffOnly           bool                `json:"diffOnly,omitempty"`
 }
 
 func unsupportedDesktopMsg() string {
@@ -55,7 +59,7 @@ func (d *Dispatcher) desktopOpen(_ context.Context, _ string, _ bool) mcp.CallTo
 	return mcp.ErrorResult(unsupportedDesktopMsg())
 }
 
-func (d *Dispatcher) desktopInspect(_ context.Context, _ string, _ *int, _ uint32, _, _, _ bool, _ string) mcp.CallToolResult {
+func (d *Dispatcher) desktopInspect(_ context.Context, _ string, _ *int, _ uint32, _, _, _ bool, _ string, _ int) mcp.CallToolResult {
 	return mcp.ErrorResult(unsupportedDesktopMsg())
 }
 

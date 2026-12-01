@@ -198,11 +198,24 @@ func TestTasksAndMCPServerProtocol(t *testing.T) {
 	if len(lines) != 4 {
 		t.Fatalf("expected 4 JSON-RPC responses (notification has none), got %d:\n%s", len(lines), out.String())
 	}
-	if !strings.Contains(lines[1], `"name":"workbench"`) {
-		t.Fatalf("tools/list did not expose workbench tool: %s", lines[1])
+	byID := map[int]string{}
+	for _, line := range lines {
+		var hdr struct {
+			ID int `json:"id"`
+		}
+		if err := json.Unmarshal([]byte(line), &hdr); err != nil {
+			t.Fatalf("unmarshal response line failed: %v (%s)", err, line)
+		}
+		byID[hdr.ID] = line
 	}
-	if !strings.Contains(lines[2], "hello-workbench") {
-		t.Fatalf("tools/call run_task output missing expected text: %s", lines[2])
+	if !strings.Contains(byID[2], `"name":"workbench"`) {
+		t.Fatalf("tools/list did not expose workbench tool: %s", byID[2])
+	}
+	if !strings.Contains(byID[3], "hello-workbench") {
+		t.Fatalf("tools/call run_task output missing expected text: %s", byID[3])
+	}
+	if byID[4] == "" {
+		t.Fatalf("missing ping response (id 4): %s", out.String())
 	}
 }
 

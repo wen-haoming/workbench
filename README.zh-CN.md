@@ -119,7 +119,7 @@ open -na "Google Chrome" --args --remote-debugging-port=9222
 | **桌面控制 (macOS)** | `desktop_apps`, `desktop_windows`, `desktop_open`, `desktop_inspect`, `desktop_action`, `desktop_stop` | 列出/打开应用、读取无障碍树 (`elem_N`)、点击/粘贴/输入/按键/滚动、Set-of-Mark 截图 |
 | **浏览器自动化** | `browser_read`, `browser_use`, `browser_observe` | 单页读取或通过 Chrome CDP (`:9222`) / `ego lite` 进行多步交互 |
 | **HTTP 请求** | `http_request` | 毫秒级纯 Go HTTP 请求（`GET`/`POST` 等），审计日志自动脱敏 |
-| **文件操作** | `list_allowed_files`, `read_allowed_file`, `write_allowed_file` | 白名单目录浏览、有界文件读取与安全写入 |
+| **文件操作与检索** | `list_allowed_files`, `find_files`, `grep_files`, `read_allowed_file`, `patch_file`, `write_allowed_file` | 白名单目录浏览、glob 递归查找、纯 Go 正则/文本检索、按行分段读取、原子局部补丁编辑与安全写入 |
 | **任务与检查** | `list_tasks`, `run_task`, `check_project` | 运行已登记的项目脚本与提交前检查 |
 
 ## CLI 子命令

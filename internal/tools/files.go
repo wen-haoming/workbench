@@ -66,9 +66,25 @@ func (d *Dispatcher) listAllowedFiles(directoryPath string) mcp.CallToolResult {
 	return mcp.TextResult(string(raw))
 }
 
-func (d *Dispatcher) readAllowedFile(filePath string) mcp.CallToolResult {
+func (d *Dispatcher) readAllowedFile(filePath string, startLine, endLine *int, withLineNumbers bool) mcp.CallToolResult {
 	start := time.Now()
-	args := map[string]any{"filePath": filePath, "fullAccess": d.cfg.Permissions.FullAccess}
+	args := map[string]any{
+		"filePath":        filePath,
+		"fullAccess":      d.cfg.Permissions.FullAccess,
+		"withLineNumbers": withLineNumbers,
+	}
+	if startLine != nil {
+		args["startLine"] = *startLine
+	}
+	if endLine != nil {
+		args["endLine"] = *endLine
+	}
+
+	if startLine != nil && endLine != nil && *endLine < *startLine {
+		msg := fmt.Sprintf("endLine (%d) 不能小于 startLine (%d)", *endLine, *startLine)
+		d.audit.Log("read_allowed_file", args, false, start, msg)
+		return mcp.ErrorResult(msg)
+	}
 
 	var (
 		safeFile string
@@ -95,20 +111,40 @@ func (d *Dispatcher) readAllowedFile(filePath string) mcp.CallToolResult {
 		d.audit.Log("read_allowed_file", args, false, start, msg)
 		return mcp.ErrorResult(msg)
 	}
-	if info.Size() > d.cfg.MaxReadBytes {
-		msg := fmt.Sprintf("文件超出读取上限 (%d > %d bytes)", info.Size(), d.cfg.MaxReadBytes)
-		d.audit.Log("read_allowed_file", args, false, start, msg)
-		return mcp.ErrorResult(msg)
+
+	// Fast path: backwards-compatible full raw read when no slice/line-number options are requested.
+	if startLine == nil && endLine == nil && !withLineNumbers {
+		if info.Size() > d.cfg.MaxReadBytes {
+			msg := fmt.Sprintf("文件超出读取上限 (%d > %d bytes)，请传 startLine/endLine 分段读取", info.Size(), d.cfg.MaxReadBytes)
+			d.audit.Log("read_allowed_file", args, false, start, msg)
+			return mcp.ErrorResult(msg)
+		}
+		data, err := os.ReadFile(safeFile)
+		if err != nil {
+			d.audit.Log("read_allowed_file", args, false, start, err.Error())
+			return mcp.ErrorResult(err.Error())
+		}
+		d.audit.Log("read_allowed_file", args, true, start, "")
+		return mcp.TextResult(string(data))
 	}
 
-	data, err := os.ReadFile(safeFile)
+	// Sliced / line-numbered streaming read (supports reading windows of large files safely).
+	sLine := 1
+	if startLine != nil {
+		sLine = *startLine
+	}
+	eLine := 0
+	if endLine != nil {
+		eLine = *endLine
+	}
+	out, err := readFileLineSlice(safeFile, sLine, eLine, d.cfg.MaxReadBytes)
 	if err != nil {
 		d.audit.Log("read_allowed_file", args, false, start, err.Error())
 		return mcp.ErrorResult(err.Error())
 	}
 
 	d.audit.Log("read_allowed_file", args, true, start, "")
-	return mcp.TextResult(string(data))
+	return mcp.TextResult(out)
 }
 
 func (d *Dispatcher) writeAllowedFile(filePath, text string, overwrite bool) mcp.CallToolResult {

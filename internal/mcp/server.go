@@ -2,11 +2,13 @@ package mcp
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 )
 
 // SupportedProtocolVersions lists MCP protocol versions supported by this server,
@@ -92,7 +94,13 @@ type rpcResponse struct {
 	Error   *rpcError       `json:"error,omitempty"`
 }
 
-// Server is a zero-dependency MCP stdio JSON-RPC 2.0 server.
+type inflightCall struct {
+	cancel    context.CancelFunc
+	cancelled atomic.Bool
+}
+
+// Server is a zero-dependency MCP stdio JSON-RPC 2.0 server with concurrent tools/call
+// execution and notifications/cancelled support.
 type Server struct {
 	name    string
 	version string
@@ -100,6 +108,9 @@ type Server struct {
 	mu       sync.RWMutex
 	tools    []ToolDefinition
 	handlers map[string]ToolHandler
+
+	inflightMu sync.Mutex
+	inflight   map[string]*inflightCall
 
 	writeMu sync.Mutex
 }
@@ -110,6 +121,7 @@ func NewServer(name, version string) *Server {
 		name:     name,
 		version:  version,
 		handlers: make(map[string]ToolHandler),
+		inflight: make(map[string]*inflightCall),
 	}
 }
 
@@ -121,12 +133,48 @@ func (s *Server) RegisterTool(def ToolDefinition, handler ToolHandler) {
 	s.handlers[def.Name] = handler
 }
 
+func canonicalIDKey(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return ""
+	}
+	return string(trimmed)
+}
+
+func (s *Server) cancelInflight(params json.RawMessage) {
+	if len(params) == 0 {
+		return
+	}
+	var cancelParams struct {
+		RequestID json.RawMessage `json:"requestId"`
+	}
+	if err := json.Unmarshal(params, &cancelParams); err != nil {
+		return
+	}
+	key := canonicalIDKey(cancelParams.RequestID)
+	if key == "" {
+		return
+	}
+	s.inflightMu.Lock()
+	call, ok := s.inflight[key]
+	s.inflightMu.Unlock()
+	if ok && call != nil {
+		call.cancelled.Store(true)
+		call.cancel()
+	}
+}
+
 // Serve runs the JSON-RPC 2.0 loop over r (stdin) and w (stdout) until EOF or context cancellation.
+// tools/call requests execute concurrently in separate goroutines so parallel tool calls do not block
+// each other and notifications/cancelled can interrupt in-flight work.
 func (s *Server) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	scanner := bufio.NewScanner(r)
 	// Support up to 16 MB JSON-RPC messages (e.g. large text files or snapshots).
 	buf := make([]byte, 0, 64*1024)
 	scanner.Buffer(buf, 16*1024*1024)
+
+	var wg sync.WaitGroup
+	defer wg.Wait()
 
 	for scanner.Scan() {
 		select {
@@ -149,8 +197,53 @@ func (s *Server) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 			continue
 		}
 
+		if req.Method == "notifications/cancelled" {
+			s.cancelInflight(req.Params)
+			continue
+		}
+
 		// Notifications have no ID and must not receive a response.
-		isNotification := len(req.ID) == 0 || string(req.ID) == "null"
+		idKey := canonicalIDKey(req.ID)
+		isNotification := idKey == ""
+
+		if req.Method == "tools/call" && !isNotification {
+			// Copy raw slices because scanner reuses its internal buffer on the next Scan().
+			reqCopy := rpcRequest{
+				JSONRPC: req.JSONRPC,
+				ID:      append(json.RawMessage(nil), req.ID...),
+				Method:  req.Method,
+				Params:  append(json.RawMessage(nil), req.Params...),
+			}
+			callCtx, cancel := context.WithCancel(ctx)
+			entry := &inflightCall{cancel: cancel}
+			s.inflightMu.Lock()
+			s.inflight[idKey] = entry
+			s.inflightMu.Unlock()
+
+			wg.Add(1)
+			go func(r rpcRequest, key string, e *inflightCall) {
+				defer wg.Done()
+				defer func() {
+					e.cancel()
+					s.inflightMu.Lock()
+					if cur, ok := s.inflight[key]; ok && cur == e {
+						delete(s.inflight, key)
+					}
+					s.inflightMu.Unlock()
+				}()
+
+				resp := s.handleRequest(callCtx, r)
+				// Per MCP cancellation spec, do not send a response if explicitly cancelled by client.
+				if e.cancelled.Load() {
+					return
+				}
+				if resp != nil {
+					_ = s.send(w, *resp)
+				}
+			}(reqCopy, idKey, entry)
+			continue
+		}
+
 		resp := s.handleRequest(ctx, req)
 		if !isNotification && resp != nil {
 			if err := s.send(w, *resp); err != nil {

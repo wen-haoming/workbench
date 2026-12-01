@@ -19,7 +19,7 @@ description: 执行本机开发与桌面任务的统一工作流（macOS / Windo
 - **提交前检查**：调用 `operation=check_project`（不传额外参数），一次返回已登记脚本结果与配置文档内容。
 - **单页网页查证**：仅需阅读一个页面时，优先调用 `operation=http_request` 或 `operation=browser_read`（只传 `url`）。
 - **脚本与任务**：先用 `operation=list_tasks` 查看已登记任务，再用 `operation=run_task` 传入 `taskName` 执行，并依据真实退出状态和输出汇报。
-- **文件读写**：使用 `list_allowed_files`、`read_allowed_file`、`write_allowed_file`。写入前确认路径与是否允许覆盖，写入后回读核验。
+- **文件读写与检索**：找文件优先用 `find_files`，搜代码用 `grep_files`，读大文件用 `read_allowed_file(startLine,endLine)` 分段读取；局部改代码优先用 `patch_file`（单处或 `edits` 批量替换），仅新建或整文件重写时使用 `write_allowed_file`。写入前确认路径与是否允许覆盖，写入后按需回读核验。
 - **桌面应用（仅 macOS）**：
   - 用 `desktop_apps` 查看授权列表，`desktop_open` 打开，`desktop_inspect` 读取无障碍树与 `Snapshot ID`（Canvas/Electron 应用可开启 `includeOCR=true` 或 `annotateScreenshot=true`）。
   - 将同一应用与一次性 `snapshot` 交给 `desktop_action`（`click` / `click_by_name` / `paste_text` / `set_value` / `type` / `press` / `scroll` / `wait_until_stable`），操作后核对返回的 `observed_visual_change` 或重新 `desktop_inspect`。

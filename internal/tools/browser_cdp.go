@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"tether/internal/browser"
@@ -12,6 +13,7 @@ import (
 )
 
 type cdpSession struct {
+	mu       sync.Mutex // serializes operations on the same CDP tab/session
 	TargetID string
 	WSURL    string
 	BaseURL  string
@@ -109,6 +111,9 @@ func (d *Dispatcher) tryBrowserExecCDP(ctx context.Context, in browserInput, ses
 		}
 		d.browser.mu.Unlock()
 	}
+
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
 
 	client, err := browser.DialCDP(ctx, sess.WSURL)
 	if err != nil {

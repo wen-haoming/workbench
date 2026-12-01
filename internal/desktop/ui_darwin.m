@@ -23,12 +23,21 @@ void wb_ui_set_html(const char* html) {
     g_wb_ui_html = [NSString stringWithUTF8String:html];
 }
 
+static NSString* wb_json_quote(NSString* str) {
+    NSData* d = [NSJSONSerialization dataWithJSONObject:(str ?: @"")
+                                                options:NSJSONWritingFragmentsAllowed
+                                                  error:nil];
+    if (!d) return @"\"\"";
+    return [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @"\"\"";
+}
+
 @interface WBControlCenterController : NSObject <NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate>
 @property (strong) NSWindow* window;
 @property (strong) WKWebView* webView;
 @property (strong) NSTimer* refreshTimer;
 @property (copy) NSString* cachedRuntimeDir;
 @property (copy) NSString* cachedSkillsDir;
+@property (copy) NSString* cachedConfigPath;
 @property (copy) NSString* cachedLogFile;
 
 - (void)showAndActivate;
@@ -39,7 +48,9 @@ void wb_ui_set_html(const char* html) {
 
 - (void)evalJS:(NSString*)js {
     if (!self.webView || js.length == 0) return;
-    [self.webView evaluateJavaScript:js completionHandler:nil];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self.webView evaluateJavaScript:js completionHandler:nil];
+    });
 }
 
 - (void)evalCall:(NSString*)fnName jsonCString:(char*)raw {
@@ -51,37 +62,54 @@ void wb_ui_set_html(const char* html) {
 }
 
 - (void)showToast:(NSString*)msg isError:(BOOL)isError {
-    NSData* d = [NSJSONSerialization dataWithJSONObject:(msg ?: @"") options:NSJSONWritingFragmentsAllowed error:nil];
-    NSString* quoted = d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : @"\"\"";
+    NSString* quoted = wb_json_quote(msg);
     [self evalJS:[NSString stringWithFormat:@"showToast(%@, %@);", quoted, isError ? @"true" : @"false"]];
 }
 
 - (void)buildWindowIfNeeded {
     if (self.window) return;
 
-    NSRect frame = NSMakeRect(0, 0, 820.0, 600.0);
+    NSRect frame = NSMakeRect(0, 0, 940.0, 650.0);
     NSWindowStyleMask style = NSWindowStyleMaskTitled |
                               NSWindowStyleMaskClosable |
                               NSWindowStyleMaskMiniaturizable |
                               NSWindowStyleMaskResizable |
                               NSWindowStyleMaskFullSizeContentView;
-    NSWindow* win = [[NSWindow alloc] initWithContentRect:frame styleMask:style backing:NSBackingStoreBuffered defer:NO];
+    NSWindow* win = [[NSWindow alloc] initWithContentRect:frame
+                                                styleMask:style
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
     win.title = @"Workbench";
     win.titlebarAppearsTransparent = YES;
     win.titleVisibility = NSWindowTitleHidden;
-    win.minSize = NSMakeSize(720.0, 520.0);
+    win.minSize = NSMakeSize(780.0, 540.0);
     win.releasedWhenClosed = NO;
+    win.movableByWindowBackground = NO;
+    win.backgroundColor = [NSColor clearColor];
+    win.opaque = NO;
+    if (@available(macOS 11.0, *)) {
+        win.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
+    }
     win.delegate = self;
     [win center];
+
+    // Real native macOS sidebar vibrancy container behind transparent WKWebView
+    NSVisualEffectView* effectView = [[NSVisualEffectView alloc] initWithFrame:frame];
+    effectView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    effectView.material = NSVisualEffectMaterialSidebar;
+    effectView.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    effectView.state = NSVisualEffectStateFollowsWindowActiveState;
 
     WKWebViewConfiguration* cfg = [[WKWebViewConfiguration alloc] init];
     [cfg.userContentController addScriptMessageHandler:self name:@"wb"];
 
-    WKWebView* wv = [[WKWebView alloc] initWithFrame:frame configuration:cfg];
+    WKWebView* wv = [[WKWebView alloc] initWithFrame:effectView.bounds configuration:cfg];
     wv.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     wv.navigationDelegate = self;
     [wv setValue:@NO forKey:@"drawsBackground"];
-    win.contentView = wv;
+    [effectView addSubview:wv];
+
+    win.contentView = effectView;
 
     if (g_wb_ui_html.length > 0) {
         [wv loadHTMLString:g_wb_ui_html baseURL:nil];
@@ -133,6 +161,7 @@ void wb_ui_set_html(const char* html) {
     if ([st isKindOfClass:[NSDictionary class]]) {
         self.cachedRuntimeDir = st[@"runtimeDir"] ?: @"";
         self.cachedSkillsDir = st[@"skillsDir"] ?: @"";
+        self.cachedConfigPath = st[@"configPath"] ?: @"";
         self.cachedLogFile = st[@"logFile"] ?: @"";
     }
     if (jsonStr.length > 0) {
@@ -149,7 +178,12 @@ void wb_ui_set_html(const char* html) {
     if (![body isKindOfClass:[NSDictionary class]]) return;
     NSString* action = body[@"action"] ?: @"";
 
-    if ([action isEqualToString:@"refreshAll"]) {
+    if ([action isEqualToString:@"startWindowDrag"]) {
+        NSEvent* evt = [NSApp currentEvent];
+        if (evt && self.window) {
+            [self.window performWindowDragWithEvent:evt];
+        }
+    } else if ([action isEqualToString:@"refreshAll"]) {
         [self refreshState];
         [self reloadSkills];
         if ([body[@"notify"] boolValue]) {
@@ -163,14 +197,19 @@ void wb_ui_set_html(const char* html) {
         BOOL en = [body[@"enabled"] boolValue];
         if (wb_go_ui_toggle_skill((char*)[name UTF8String], en)) {
             [self reloadSkills];
-            [self showToast:(en ? @"已启用技能（自动注入 MCP）" : @"已停用技能") isError:NO];
+            [self evalCall:@"renderSkillDetail" jsonCString:wb_go_ui_read_skill_json((char*)[name UTF8String])];
+            [self showToast:(en ? @"已启用并自动注入 MCP" : @"已停用该 Skill") isError:NO];
+        } else {
+            [self showToast:@"切换 Skill 状态失败" isError:YES];
         }
     } else if ([action isEqualToString:@"deleteSkill"]) {
         NSString* name = body[@"name"] ?: @"";
         if (wb_go_ui_delete_skill((char*)[name UTF8String])) {
-            [self evalJS:@"selectedSkillName='';document.getElementById('skillTitle').textContent='选择一个 Skill';document.getElementById('skillMeta').textContent='';document.getElementById('skillContent').textContent='';"];
+            [self evalJS:[NSString stringWithFormat:@"onSkillDeleted(%@);", wb_json_quote(name)]];
             [self reloadSkills];
-            [self showToast:@"已删除 Skill" isError:NO];
+            [self showToast:[NSString stringWithFormat:@"已删除 Skill「%@」", name] isError:NO];
+        } else {
+            [self showToast:@"删除 Skill 失败" isError:YES];
         }
     } else if ([action isEqualToString:@"importLocalSkill"]) {
         NSOpenPanel* panel = [NSOpenPanel openPanel];
@@ -181,10 +220,14 @@ void wb_ui_set_html(const char* html) {
         if ([panel runModal] == NSModalResponseOK && panel.URL) {
             NSString* content = [NSString stringWithContentsOfURL:panel.URL encoding:NSUTF8StringEncoding error:nil];
             if (content.length == 0) {
-                [self showToast:@"文件为空或不可读" isError:YES];
+                [self showToast:@"文件内容为空或不可读取" isError:YES];
                 return;
             }
-            NSString* fallbackName = panel.URL.URLByDeletingLastPathComponent.lastPathComponent ?: @"custom-skill";
+            NSString* fileStem = panel.URL.URLByDeletingPathExtension.lastPathComponent ?: @"";
+            NSString* parentName = panel.URL.URLByDeletingLastPathComponent.lastPathComponent ?: @"";
+            NSString* fallbackName = ([fileStem.uppercaseString isEqualToString:@"SKILL"] && parentName.length > 0)
+                                     ? parentName
+                                     : (fileStem.length > 0 ? fileStem : @"custom-skill");
             char* raw = wb_go_ui_install_skill_json((char*)[fallbackName UTF8String], (char*)"", (char*)[content UTF8String]);
             if (raw) {
                 NSData* d = [NSData dataWithBytes:raw length:strlen(raw)];
@@ -193,20 +236,30 @@ void wb_ui_set_html(const char* html) {
                 if ([res isKindOfClass:[NSDictionary class]] && [res[@"ok"] boolValue]) {
                     NSString* name = res[@"skill"][@"name"] ?: fallbackName;
                     [self reloadSkills];
-                    [self evalJS:[NSString stringWithFormat:@"selectSkill('%@');", name]];
-                    [self showToast:@"已导入本地 Skill" isError:NO];
+                    [self evalJS:[NSString stringWithFormat:@"onSkillInstalled(%@);", wb_json_quote(name)]];
+                    [self showToast:[NSString stringWithFormat:@"已导入 Skill「%@」", name] isError:NO];
                 } else {
                     [self showToast:(res[@"error"] ?: @"导入失败") isError:YES];
                 }
             }
         }
     } else if ([action isEqualToString:@"previewRemoteSkill"]) {
-        NSString* url = body[@"url"] ?: @"";
-        [self evalCall:@"onRemoteSkillPreview" jsonCString:wb_go_ui_preview_remote_skill_json((char*)[url UTF8String])];
+        NSString* url = [body[@"url"] copy] ?: @"";
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            char* raw = wb_go_ui_preview_remote_skill_json((char*)[url UTF8String]);
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) {
+                if (raw) free(raw);
+                return;
+            }
+            [strongSelf evalCall:@"onRemoteSkillPreview" jsonCString:raw];
+        });
     } else if ([action isEqualToString:@"installSkill"]) {
         NSString* name = body[@"name"] ?: @"";
         NSString* sourceUrl = body[@"sourceUrl"] ?: @"";
         NSString* content = body[@"content"] ?: @"";
+        NSString* toastMsg = body[@"toast"] ?: @"";
         char* raw = wb_go_ui_install_skill_json((char*)[name UTF8String], (char*)[sourceUrl UTF8String], (char*)[content UTF8String]);
         if (raw) {
             NSData* d = [NSData dataWithBytes:raw length:strlen(raw)];
@@ -216,11 +269,12 @@ void wb_ui_set_html(const char* html) {
                 NSString* instName = res[@"skill"][@"name"] ?: name;
                 [self reloadSkills];
                 if (instName.length > 0) {
-                    [self evalJS:[NSString stringWithFormat:@"selectSkill('%@');", instName]];
+                    [self evalJS:[NSString stringWithFormat:@"onSkillInstalled(%@);", wb_json_quote(instName)]];
                 }
-                [self showToast:@"Skill 导入成功" isError:NO];
+                NSString* msg = toastMsg.length > 0 ? toastMsg : [NSString stringWithFormat:@"已保存 Skill「%@」", instName];
+                [self showToast:msg isError:NO];
             } else {
-                [self showToast:(res[@"error"] ?: @"导入失败") isError:YES];
+                [self showToast:(res[@"error"] ?: @"保存失败") isError:YES];
             }
         }
     } else if ([action isEqualToString:@"openSkillsDir"]) {
@@ -232,13 +286,15 @@ void wb_ui_set_html(const char* html) {
         BOOL en = [body[@"enabled"] boolValue];
         wb_go_ui_toggle_any_app(en);
         [self showToast:(en ? @"已开启任意应用控制" : @"已切换为白名单模式") isError:NO];
+        [self refreshState];
     } else if ([action isEqualToString:@"toggleHud"]) {
         BOOL en = [body[@"enabled"] boolValue];
         wb_go_ui_toggle_hud(en);
         [self showToast:(en ? @"已开启悬浮状态条" : @"已关闭悬浮状态条") isError:NO];
+        [self refreshState];
     } else if ([action isEqualToString:@"emergencyStop"]) {
         wb_go_ui_emergency_stop();
-        [self showToast:@"已触发全局急停" isError:NO];
+        [self showToast:@"已触发全局急停，所有操控任务已中止" isError:NO];
         [self refreshState];
     } else if ([action isEqualToString:@"openAxSettings"]) {
         [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
@@ -248,13 +304,17 @@ void wb_ui_set_html(const char* html) {
         if (self.cachedRuntimeDir.length > 0) {
             [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:self.cachedRuntimeDir]];
         }
+    } else if ([action isEqualToString:@"openConfigFile"]) {
+        if (self.cachedConfigPath.length > 0) {
+            [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:self.cachedConfigPath]];
+        }
     } else if ([action isEqualToString:@"openLogFile"]) {
         if (self.cachedLogFile.length > 0) {
             [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:self.cachedLogFile]];
         }
     } else if ([action isEqualToString:@"copyText"]) {
         NSString* text = body[@"text"] ?: @"";
-        NSString* msg = body[@"msg"] ?: @"已复制";
+        NSString* msg = body[@"msg"] ?: @"已复制到剪贴板";
         if (text.length > 0) {
             NSPasteboard* pb = [NSPasteboard generalPasteboard];
             [pb clearContents];
