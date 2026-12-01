@@ -149,6 +149,8 @@ func RunDesktopWorker(ctx context.Context, cfg *config.AppConfig) error {
 				"binaryPath":     binPath,
 				"configPath":     cfg.ConfigPath,
 				"runtimeDir":     runtimeDir,
+				"sessionsDir":    SessionsDir(cfg),
+				"skillsDir":      SkillsDir(cfg),
 				"logFile":        cfg.LogFile,
 				"geminiMcpCopy":  geminiCopy,
 				"mcpJsonSnippet": string(mcpBytes),
@@ -167,6 +169,69 @@ func RunDesktopWorker(ctx context.Context, cfg *config.AppConfig) error {
 			desktop.SetHUDEnabled(enabled)
 		},
 		EmergencyStop: triggerEmergencyStop,
+		ListSessionsJSON: func(query string) string {
+			items, err := ListLocalSessions(cfg, query, "", 100)
+			if err != nil {
+				return "[]"
+			}
+			b, _ := json.Marshal(items)
+			return string(b)
+		},
+		ReadSessionJSON: func(id string) string {
+			rec, err := ReadLocalSession(cfg, id)
+			if err != nil {
+				return "{}"
+			}
+			b, _ := json.Marshal(rec)
+			return string(b)
+		},
+		DeleteSession: func(id string) bool {
+			return DeleteLocalSession(cfg, id) == nil
+		},
+		ListSkillsJSON: func() string {
+			items, err := ListLocalSkills(cfg, true)
+			if err != nil {
+				return "[]"
+			}
+			b, _ := json.Marshal(items)
+			return string(b)
+		},
+		ReadSkillJSON: func(name string) string {
+			content, info, err := ReadLocalSkill(cfg, name)
+			if err != nil {
+				return "{}"
+			}
+			b, _ := json.Marshal(map[string]any{
+				"name":        info.Name,
+				"description": info.Description,
+				"enabled":     info.Enabled,
+				"sourceUrl":   info.SourceURL,
+				"sha256":      info.SHA256,
+				"updatedAt":   info.UpdatedAt,
+				"content":     content,
+			})
+			return string(b)
+		},
+		ToggleSkill: func(name string, enabled bool) bool {
+			return ToggleLocalSkill(cfg, name, enabled) == nil
+		},
+		PreviewRemoteSkillJSON: func(rawURL string) string {
+			prev := PreviewRemoteSkill(ctx, rawURL)
+			b, _ := json.Marshal(prev)
+			return string(b)
+		},
+		InstallSkillJSON: func(name, sourceURL, content string) string {
+			info, err := InstallLocalSkill(cfg, name, content, sourceURL, true)
+			if err != nil {
+				b, _ := json.Marshal(map[string]any{"ok": false, "error": err.Error()})
+				return string(b)
+			}
+			b, _ := json.Marshal(map[string]any{"ok": true, "skill": info})
+			return string(b)
+		},
+		DeleteSkill: func(name string) bool {
+			return DeleteLocalSkill(cfg, name) == nil
+		},
 	})
 
 	executeJob := func(job desktopJob) mcp.CallToolResult {

@@ -9,12 +9,21 @@ package desktop
 import "C"
 import "sync"
 
-// UIStateProvider supplies live status, safety toggles, and audit logs to the Control Center UI.
+// UIStateProvider supplies live status, safety toggles, sessions, and skills to the Control Center UI.
 type UIStateProvider struct {
-	GetStateJSON  func() string
-	ToggleAnyApp  func(enabled bool)
-	ToggleHUD     func(enabled bool)
-	EmergencyStop func()
+	GetStateJSON           func() string
+	ToggleAnyApp           func(enabled bool)
+	ToggleHUD              func(enabled bool)
+	EmergencyStop          func()
+	ListSessionsJSON       func(query string) string
+	ReadSessionJSON        func(id string) string
+	DeleteSession          func(id string) bool
+	ListSkillsJSON         func() string
+	ReadSkillJSON          func(name string) string
+	ToggleSkill            func(name string, enabled bool) bool
+	PreviewRemoteSkillJSON func(url string) string
+	InstallSkillJSON       func(name, sourceURL, content string) string
+	DeleteSkill            func(name string) bool
 }
 
 var (
@@ -84,4 +93,117 @@ func wb_go_ui_emergency_stop() {
 	if fn != nil {
 		fn()
 	}
+}
+
+//export wb_go_ui_list_sessions_json
+func wb_go_ui_list_sessions_json(query *C.char) *C.char {
+	uiProviderMu.RLock()
+	fn := uiProvider.ListSessionsJSON
+	uiProviderMu.RUnlock()
+	if fn == nil {
+		return C.CString("[]")
+	}
+	q := ""
+	if query != nil {
+		q = C.GoString(query)
+	}
+	return C.CString(fn(q))
+}
+
+//export wb_go_ui_read_session_json
+func wb_go_ui_read_session_json(sessionID *C.char) *C.char {
+	uiProviderMu.RLock()
+	fn := uiProvider.ReadSessionJSON
+	uiProviderMu.RUnlock()
+	if fn == nil || sessionID == nil {
+		return C.CString("{}")
+	}
+	return C.CString(fn(C.GoString(sessionID)))
+}
+
+//export wb_go_ui_delete_session
+func wb_go_ui_delete_session(sessionID *C.char) C.bool {
+	uiProviderMu.RLock()
+	fn := uiProvider.DeleteSession
+	uiProviderMu.RUnlock()
+	if fn == nil || sessionID == nil {
+		return C.bool(false)
+	}
+	return C.bool(fn(C.GoString(sessionID)))
+}
+
+//export wb_go_ui_list_skills_json
+func wb_go_ui_list_skills_json() *C.char {
+	uiProviderMu.RLock()
+	fn := uiProvider.ListSkillsJSON
+	uiProviderMu.RUnlock()
+	if fn == nil {
+		return C.CString("[]")
+	}
+	return C.CString(fn())
+}
+
+//export wb_go_ui_read_skill_json
+func wb_go_ui_read_skill_json(name *C.char) *C.char {
+	uiProviderMu.RLock()
+	fn := uiProvider.ReadSkillJSON
+	uiProviderMu.RUnlock()
+	if fn == nil || name == nil {
+		return C.CString("{}")
+	}
+	return C.CString(fn(C.GoString(name)))
+}
+
+//export wb_go_ui_toggle_skill
+func wb_go_ui_toggle_skill(name *C.char, enabled C.bool) C.bool {
+	uiProviderMu.RLock()
+	fn := uiProvider.ToggleSkill
+	uiProviderMu.RUnlock()
+	if fn == nil || name == nil {
+		return C.bool(false)
+	}
+	return C.bool(fn(C.GoString(name), bool(enabled)))
+}
+
+//export wb_go_ui_preview_remote_skill_json
+func wb_go_ui_preview_remote_skill_json(rawURL *C.char) *C.char {
+	uiProviderMu.RLock()
+	fn := uiProvider.PreviewRemoteSkillJSON
+	uiProviderMu.RUnlock()
+	if fn == nil || rawURL == nil {
+		return C.CString(`{"ok":false,"error":"unavailable"}`)
+	}
+	return C.CString(fn(C.GoString(rawURL)))
+}
+
+//export wb_go_ui_install_skill_json
+func wb_go_ui_install_skill_json(name *C.char, sourceURL *C.char, content *C.char) *C.char {
+	uiProviderMu.RLock()
+	fn := uiProvider.InstallSkillJSON
+	uiProviderMu.RUnlock()
+	if fn == nil {
+		return C.CString(`{"ok":false,"error":"unavailable"}`)
+	}
+	n, u, c := "", "", ""
+	if name != nil {
+		n = C.GoString(name)
+	}
+	if sourceURL != nil {
+		u = C.GoString(sourceURL)
+	}
+	if content != nil {
+		c = C.GoString(content)
+	}
+	return C.CString(fn(n, u, c))
+}
+
+//export wb_go_ui_delete_skill
+func wb_go_ui_delete_skill(name *C.char) C.bool {
+	uiProviderMu.RLock()
+	fn := uiProvider.DeleteSkill
+	uiProviderMu.RUnlock()
+	if fn == nil || name == nil {
+		return C.bool(false)
+	}
+	return C.bool(fn(C.GoString(name)))
 }

@@ -2,12 +2,21 @@
 
 package desktop
 
-// UIStateProvider supplies live status, safety toggles, and audit logs to the Control Center UI.
+// UIStateProvider supplies live status, safety toggles, sessions, and skills to the Control Center UI.
 type UIStateProvider struct {
-	GetStateJSON  func() string
-	ToggleAnyApp  func(enabled bool)
-	ToggleHUD     func(enabled bool)
-	EmergencyStop func()
+	GetStateJSON           func() string
+	ToggleAnyApp           func(enabled bool)
+	ToggleHUD              func(enabled bool)
+	EmergencyStop          func()
+	ListSessionsJSON       func(query string) string
+	ReadSessionJSON        func(id string) string
+	DeleteSession          func(id string) bool
+	ListSkillsJSON         func() string
+	ReadSkillJSON          func(name string) string
+	ToggleSkill            func(name string, enabled bool) bool
+	PreviewRemoteSkillJSON func(url string) string
+	InstallSkillJSON       func(name, sourceURL, content string) string
+	DeleteSkill            func(name string) bool
 }
 
 // RegisterUIProvider registers Control Center callbacks (no-op on non-macOS platforms).
