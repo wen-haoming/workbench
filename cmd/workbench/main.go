@@ -23,6 +23,11 @@ import (
 
 const version = "0.5.0"
 
+func init() {
+	// Ensure goroutine 1 stays on OS thread 0 (macOS AppKit main thread) for --desktop-worker HUD.
+	runtime.LockOSThread()
+}
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
