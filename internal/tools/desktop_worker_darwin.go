@@ -84,10 +84,12 @@ func RunDesktopWorker(ctx context.Context, cfg *config.AppConfig) error {
 	}
 	defer root.Remove(desktopHeartbeatName)
 
-	// Shared serialized executor for both UDS and file-queue jobs (with immediate desktop_stop preemption).
+	// Shared executor for both UDS and file-queue jobs.
+	// Read-only queries (desktop_apps, desktop_windows) and desktop_stop bypass the mutation lock
+	// so a slow GUI app can never stall health checks or app/window listing.
 	var execMu sync.Mutex
 	var activeCancel context.CancelFunc
-	var opMu sync.Mutex
+	opSem := make(chan struct{}, 1)
 
 	executeJob := func(job desktopJob) mcp.CallToolResult {
 		op, _ := job.Args["operation"].(string)
@@ -109,9 +111,16 @@ func RunDesktopWorker(ctx context.Context, cfg *config.AppConfig) error {
 			execMu.Unlock()
 			return d.Execute(jobCtx, job.Args)
 		}
+		if op == "desktop_apps" || op == "desktop_windows" {
+			return d.Execute(jobCtx, job.Args)
+		}
 
-		opMu.Lock()
-		defer opMu.Unlock()
+		select {
+		case opSem <- struct{}{}:
+			defer func() { <-opSem }()
+		case <-jobCtx.Done():
+			return mcp.ErrorResult("桌面助手正在执行上一条操作，等待超时；请先调用 desktop_stop 或稍后重试。")
+		}
 
 		execMu.Lock()
 		activeCancel = cancel

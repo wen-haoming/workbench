@@ -397,7 +397,7 @@ func installDesktopWorker(home, runtimeDir, binaryPath, configPath string) error
 	}
 
 	// Wait briefly for the newly launched worker to write its first heartbeat before running doctor
-	hbPath := filepath.Join(runtimeDir, "desktop-requests", "heartbeat")
+	hbPath := filepath.Join(runtimeDir, "desktop-requests", "heartbeat.json")
 	for i := 0; i < 25; i++ {
 		if info, err := os.Stat(hbPath); err == nil && !info.ModTime().Before(bootTime.Add(-1*time.Second)) {
 			break

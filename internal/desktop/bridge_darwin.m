@@ -106,6 +106,7 @@ bool wb_activate_pid(int pid) {
         // use Accessibility kAXFrontmostAttribute + kAXRaiseAction to reliably bring the target app forward.
         AXUIElementRef appElem = AXUIElementCreateApplication((pid_t)pid);
         if (appElem) {
+            AXUIElementSetMessagingTimeout(appElem, 0.35f);
             if (AXUIElementSetAttributeValue(appElem, kAXFrontmostAttribute, kCFBooleanTrue) == kAXErrorSuccess) {
                 ok = true;
             }
@@ -390,8 +391,8 @@ static NSArray<NSString*>* filter_useful_actions(NSArray<NSString*>* actions) {
 }
 
 static void traverse_ax(AXUIElementRef elem, NSArray<NSNumber*>* path, CGRect winBounds,
-                        int depth, int maxElements, int* remaining, NSMutableArray* out) {
-    if (out.count >= (NSUInteger)maxElements || depth > 48 || *remaining <= 0) return;
+                        int depth, int maxElements, int* remaining, CFAbsoluteTime deadline, NSMutableArray* out) {
+    if (out.count >= (NSUInteger)maxElements || depth > 48 || *remaining <= 0 || CFAbsoluteTimeGetCurrent() > deadline) return;
     --*remaining;
 
     NSString* role = ax_copy_string(elem, kAXRoleAttribute) ?: @"";
@@ -467,9 +468,10 @@ static void traverse_ax(AXUIElementRef elem, NSArray<NSNumber*>* path, CGRect wi
     if (AXUIElementCopyAttributeValue(elem, kAXChildrenAttribute, &childrenRef) == kAXErrorSuccess && childrenRef) {
         NSArray* children = CFBridgingRelease(childrenRef);
         for (NSUInteger i = 0; i < children.count && out.count < (NSUInteger)maxElements && *remaining > 0; i++) {
+            if (CFAbsoluteTimeGetCurrent() > deadline) break;
             AXUIElementRef child = (__bridge AXUIElementRef)children[i];
             NSArray<NSNumber*>* childPath = [path arrayByAddingObject:@(i)];
-            traverse_ax(child, childPath, winBounds, depth + 1, maxElements, remaining, out);
+            traverse_ax(child, childPath, winBounds, depth + 1, maxElements, remaining, deadline, out);
         }
     }
 }
@@ -536,6 +538,7 @@ char* wb_inspect_window_ax_json(int pid, uint32_t window_id, int max_elements) {
         if (!appElem) {
             return dup_json_object(@{@"error": @"无法创建应用 AXUIElement"});
         }
+        AXUIElementSetMessagingTimeout(appElem, 0.35f);
         CGRect winBounds = CGRectZero;
         NSString* winTitle = @"";
         AXUIElementRef winElem = find_ax_window(appElem, window_id, &winBounds, &winTitle);
@@ -546,7 +549,8 @@ char* wb_inspect_window_ax_json(int pid, uint32_t window_id, int max_elements) {
         if (max_elements <= 0) max_elements = 250;
         NSMutableArray* elements = [NSMutableArray array];
         int remaining = max_elements * 25;
-        traverse_ax(winElem, @[], winBounds, 0, max_elements, &remaining, elements);
+        CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + 1.2;
+        traverse_ax(winElem, @[], winBounds, 0, max_elements, &remaining, deadline, elements);
         CFRelease(winElem);
         CFRelease(appElem);
 
@@ -569,6 +573,7 @@ char* wb_inspect_window_ax_json(int pid, uint32_t window_id, int max_elements) {
 static AXUIElementRef resolve_ax_path(int pid, uint32_t window_id, const int* path, int path_len) {
     AXUIElementRef appElem = AXUIElementCreateApplication((pid_t)pid);
     if (!appElem) return NULL;
+    AXUIElementSetMessagingTimeout(appElem, 0.35f);
     AXUIElementRef cur = find_ax_window(appElem, window_id, NULL, NULL);
     CFRelease(appElem);
     if (!cur) return NULL;
@@ -659,6 +664,7 @@ bool wb_ax_click_menu_path(int pid, const char** items, int count, char* err_buf
             write_err(err_buf, err_buf_len, @"无法访问应用 AXUIElement");
             return false;
         }
+        AXUIElementSetMessagingTimeout(appElem, 0.35f);
         CFTypeRef menuBarRef = NULL;
         if (AXUIElementCopyAttributeValue(appElem, kAXMenuBarAttribute, &menuBarRef) != kAXErrorSuccess || !menuBarRef) {
             CFRelease(appElem);
