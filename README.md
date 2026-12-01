@@ -97,7 +97,7 @@ Add the following to your MCP configuration (`claude_desktop_config.json`, `~/.c
       "command": "/Users/YOUR_USERNAME/.local/share/workbench/workbench",
       "args": [
         "--config",
-        "/Users/YOUR_USERNAME/.local/share/workbench/gemini-config.json"
+        "/Users/YOUR_USERNAME/.local/share/workbench/config.json"
       ]
     }
   }
@@ -108,7 +108,7 @@ Add the following to your MCP configuration (`claude_desktop_config.json`, `~/.c
 
 Register in **Gemini App -> Custom -> Local MCP**:
 - **Command**: `~/.local/share/workbench/workbench`
-- **Args**: `--config ~/.local/share/workbench/gemini-config.json`
+- **Args**: `--config ~/.local/share/workbench/config.json`
 
 ## Available MCP Operations
 

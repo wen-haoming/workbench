@@ -60,6 +60,13 @@ bool wb_capture_window_png(uint32_t window_id, uint8_t** out_png, int* out_len, 
 // Returns newly allocated JSON array string (caller must free with free()).
 char* wb_vision_ocr_png_json(const uint8_t* png_bytes, int png_len, double win_x, double win_y, double win_w, double win_h);
 
+// AppKit main runloop & floating AI-control HUD indicator
+void wb_app_run_loop(void);
+void wb_app_stop_loop(void);
+void wb_hud_show(const char* status_text);
+void wb_hud_hide(void);
+void wb_hud_flash_point(double screen_x, double screen_y);
+
 #ifdef __cplusplus
 }
 #endif

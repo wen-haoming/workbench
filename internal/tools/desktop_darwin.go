@@ -113,17 +113,17 @@ func pasteTextToFocused(pid int, text string, replace, submit bool) error {
 		if err := desktop.CGPressKeyForPID(pid, "cmd+a"); err != nil {
 			return err
 		}
-		time.Sleep(35 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
 		if err := desktop.CGPressKeyForPID(pid, "backspace"); err != nil {
 			return err
 		}
-		time.Sleep(35 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
 	}
 
 	if err := desktop.ClipboardSetText(text); err != nil {
 		return err
 	}
-	time.Sleep(30 * time.Millisecond)
+	time.Sleep(15 * time.Millisecond)
 
 	if err := desktop.CGPressKeyForPID(pid, "cmd+v"); err != nil {
 		if hadPrev {
@@ -131,7 +131,7 @@ func pasteTextToFocused(pid int, text string, replace, submit bool) error {
 		}
 		return err
 	}
-	time.Sleep(110 * time.Millisecond)
+	time.Sleep(55 * time.Millisecond)
 
 	if submit {
 		if err := desktop.CGPressKeyForPID(pid, "return"); err != nil {
@@ -140,7 +140,7 @@ func pasteTextToFocused(pid int, text string, replace, submit bool) error {
 			}
 			return err
 		}
-		time.Sleep(60 * time.Millisecond)
+		time.Sleep(35 * time.Millisecond)
 	}
 
 	if hadPrev {
@@ -529,6 +529,7 @@ func (d *Dispatcher) desktopStop() mcp.CallToolResult {
 		d.desktop.cancelCur()
 	}
 	d.desktop.mu.Unlock()
+	desktop.HideControlHUD()
 
 	d.audit.Log("desktop_stop", map[string]any{}, true, start, "")
 	out, _ := json.Marshal(map[string]any{
@@ -652,16 +653,34 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 		}
 	}
 
-	// Track user's original cursor position and silently restore it after any CG mouse movement
-	// so the hardware cursor never stays stranded on the target UI after automation finishes.
-	origCursorX, origCursorY, hasOrigCursor := desktop.CGGetCursorPos()
-	lastAutoX, lastAutoY, hasLastAuto := origCursorX, origCursorY, hasOrigCursor
-	cursorMoved := false
-	defer func() {
-		if cursorMoved && hasOrigCursor {
-			desktop.CGWarpCursor(origCursorX, origCursorY)
+	// Show floating non-activating AI-control HUD indicator (excluded from screenshots).
+	desktop.ShowControlHUD(fmt.Sprintf("Workbench · AI 操控中 (%s) · 按 Esc 急停", resolvedApp))
+	defer desktop.HideControlHUD()
+
+	// Track user's cursor baseline for takeover detection; every coordinate click/scroll
+	// restores the user's cursor immediately (<25ms) so it never stays hijacked across steps.
+	lastRestoredX, lastRestoredY, hasLastRestored := desktop.CGGetCursorPos()
+
+	clickWithInstantRestore := func(x, y float64) error {
+		origX, origY, hasOrig := desktop.CGGetCursorPos()
+		desktop.FlashControlPoint(x, y)
+		err := desktop.CGClick(x, y)
+		if hasOrig {
+			desktop.CGWarpCursor(origX, origY)
+			lastRestoredX, lastRestoredY, hasLastRestored = origX, origY, true
 		}
-	}()
+		return err
+	}
+
+	scrollWithInstantRestore := func(x, y float64, dir string) error {
+		origX, origY, hasOrig := desktop.CGGetCursorPos()
+		err := desktop.CGScroll(x, y, dir)
+		if hasOrig {
+			desktop.CGWarpCursor(origX, origY)
+			lastRestoredX, lastRestoredY, hasLastRestored = origX, origY, true
+		}
+		return err
+	}
 
 	// Pre-activate window once upfront if any step needs foreground keyboard/mouse input
 	needsForeground := false
@@ -686,25 +705,34 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 		if ensureFrontmost(snap.PID) {
 			foregroundActivated = true
 		}
-		// Prefer real click on bounds center so Electron/Chromium contenteditable receives caret focus
+		// Prefer native AXFocus first (zero cursor movement!) for standard macOS text controls.
+		isNativeInput := elem.Role == "AXTextField" || elem.Role == "AXTextArea" ||
+			elem.Role == "AXSearchField" || elem.Role == "AXComboBox"
+		if isNativeInput && len(elem.Path) > 0 {
+			if err := desktop.AXFocus(snap.PID, snap.WindowID, elem.Path); err == nil {
+				time.Sleep(25 * time.Millisecond)
+				return nil
+			}
+		}
+		// Fallback for Electron/Web contenteditable: instant-restore coordinate click
 		if elem.Bounds != nil && elem.Bounds.Width > 2 && elem.Bounds.Height > 2 {
 			cx := elem.Bounds.X + elem.Bounds.Width/2
 			cy := elem.Bounds.Y + elem.Bounds.Height/2
-			cursorMoved = true
-			lastAutoX, lastAutoY, hasLastAuto = cx, cy, true
-			if err := desktop.CGClick(cx, cy); err == nil {
-				time.Sleep(60 * time.Millisecond)
+			if err := clickWithInstantRestore(cx, cy); err == nil {
+				time.Sleep(30 * time.Millisecond)
 				return nil
 			}
 		}
 		if err := desktop.AXFocus(snap.PID, snap.WindowID, elem.Path); err != nil {
 			return err
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(25 * time.Millisecond)
 		return nil
 	}
 
+	stepsStart := time.Now()
 	for i, step := range req.Steps {
+		desktop.ShowControlHUD(fmt.Sprintf("Workbench · AI 操控中 (%d/%d %s) · 按 Esc 急停", i+1, len(req.Steps), step.Action))
 		select {
 		case <-batchCtx.Done():
 			msg := fmt.Sprintf("操作已取消（已执行 %d/%d 步）", executedSteps, len(req.Steps))
@@ -720,12 +748,11 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 			d.audit.Log("desktop_action", auditArgs, false, start, msg)
 			return mcp.ErrorResult(msg)
 		}
-		if i > 0 && hasLastAuto {
-			if curX, curY, ok := desktop.CGGetCursorPos(); ok && isUserCursorTakeover(lastAutoX, lastAutoY, curX, curY) {
+		if i > 0 && hasLastRestored {
+			if curX, curY, ok := desktop.CGGetCursorPos(); ok && isUserCursorTakeover(lastRestoredX, lastRestoredY, curX, curY) {
 				d.desktop.mu.Lock()
 				d.desktop.stopped = true
 				d.desktop.mu.Unlock()
-				cursorMoved = false // user seized the mouse; do not warp it back
 				msg := fmt.Sprintf("检测到用户主动大幅移动鼠标接管控制权（已执行 %d/%d 步），已立即急停。", executedSteps, len(req.Steps))
 				d.audit.Log("desktop_action", auditArgs, false, start, msg)
 				return mcp.ErrorResult(msg)
@@ -782,8 +809,7 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 						break
 					}
 				}
-				cursorMoved = true
-				stepErr = desktop.CGClick(cx, cy)
+				stepErr = clickWithInstantRestore(cx, cy)
 			} else if step.X != nil && step.Y != nil {
 				lx, ly := *step.X, *step.Y
 				if step.CoordSpace == "screenshot" && snap.ScaleFactor > 0 {
@@ -805,8 +831,7 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 						break
 					}
 				}
-				cursorMoved = true
-				stepErr = desktop.CGClick(sx, sy)
+				stepErr = clickWithInstantRestore(sx, sy)
 			} else {
 				stepErr = fmt.Errorf("click 需要 element 或 x, y 坐标")
 			}
@@ -882,8 +907,7 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 					cy = elem.Bounds.Y + elem.Bounds.Height/2
 				}
 			}
-			cursorMoved = true
-			stepErr = desktop.CGScroll(cx, cy, step.Direction)
+			stepErr = scrollWithInstantRestore(cx, cy, step.Direction)
 
 		case "click_by_name":
 			targetName := strings.ToLower(strings.TrimSpace(step.Name))
@@ -927,8 +951,7 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 			}
 			cx := matched.Bounds.X + matched.Bounds.Width/2
 			cy := matched.Bounds.Y + matched.Bounds.Height/2
-			cursorMoved = true
-			stepErr = desktop.CGClick(cx, cy)
+			stepErr = clickWithInstantRestore(cx, cy)
 
 		case "wait_until_stable":
 			timeout := step.TimeoutMs
@@ -1001,13 +1024,16 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 		}
 		executedSteps++
 		if i < len(req.Steps)-1 {
-			time.Sleep(50 * time.Millisecond)
+			time.Sleep(20 * time.Millisecond)
 		}
 	}
+	stepsMs := time.Since(stepsStart).Milliseconds()
 
 	// Wait briefly and read back updated AX state
-	time.Sleep(80 * time.Millisecond)
+	time.Sleep(35 * time.Millisecond)
+	postStart := time.Now()
 	afterRes, readErr := desktop.InspectWindow(snap.PID, snap.WindowID, defaultMaxAXElements)
+	postInspectMs := time.Since(postStart).Milliseconds()
 	var newSnapID string
 	var status, summary string
 	if readErr != nil {
@@ -1027,6 +1053,11 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 		"verificationStatus":  status,
 		"verificationSummary": summary,
 		"foregroundActivated": foregroundActivated && frontInitial != snap.PID,
+		"timingMs": map[string]any{
+			"steps":       stepsMs,
+			"postInspect": postInspectMs,
+			"total":       time.Since(start).Milliseconds(),
+		},
 	}
 	if newSnapID != "" {
 		payload["snapshot"] = newSnapID

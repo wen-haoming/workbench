@@ -968,3 +968,156 @@ char* wb_vision_ocr_png_json(const uint8_t* png_bytes, int png_len, double win_x
         return dup_json_object(out);
     }
 }
+
+static volatile BOOL g_wb_app_loop_running = NO;
+static NSPanel* g_wb_hud_panel = nil;
+static NSTextField* g_wb_hud_label = nil;
+
+void wb_app_run_loop(void) {
+    @autoreleasepool {
+        NSApplication* app = [NSApplication sharedApplication];
+        [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        g_wb_app_loop_running = YES;
+        [app run];
+        g_wb_app_loop_running = NO;
+    }
+}
+
+void wb_app_stop_loop(void) {
+    if (!g_wb_app_loop_running) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (g_wb_hud_panel) {
+            [g_wb_hud_panel orderOut:nil];
+        }
+        [NSApp stop:nil];
+        NSEvent* ev = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                         location:NSZeroPoint
+                                    modifierFlags:0
+                                        timestamp:0
+                                     windowNumber:0
+                                          context:nil
+                                          subtype:0
+                                            data1:0
+                                            data2:0];
+        if (ev) {
+            [NSApp postEvent:ev atStart:YES];
+        }
+    });
+}
+
+void wb_hud_show(const char* status_text) {
+    if (!g_wb_app_loop_running) return;
+    NSString* msg = (status_text && status_text[0] != '\0')
+        ? [NSString stringWithUTF8String:status_text]
+        : @"Workbench · AI 操控中 · 按 Esc 急停";
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @autoreleasepool {
+            NSScreen* screen = [NSScreen mainScreen];
+            if (!screen) return;
+
+            if (!g_wb_hud_panel) {
+                NSRect initRect = NSMakeRect(0, 0, 360, 36);
+                NSPanel* panel = [[NSPanel alloc] initWithContentRect:initRect
+                                                            styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
+                                                              backing:NSBackingStoreBuffered
+                                                                defer:NO];
+                panel.level = NSStatusWindowLevel;
+                panel.ignoresMouseEvents = YES;
+                panel.opaque = NO;
+                panel.backgroundColor = [NSColor clearColor];
+                panel.hasShadow = YES;
+                panel.sharingType = NSWindowSharingNone;
+                panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                                           NSWindowCollectionBehaviorFullScreenAuxiliary |
+                                           NSWindowCollectionBehaviorStationary;
+
+                NSView* pill = [[NSView alloc] initWithFrame:initRect];
+                pill.wantsLayer = YES;
+                pill.layer.backgroundColor = [[NSColor colorWithRed:0.06 green:0.09 blue:0.16 alpha:0.90] CGColor];
+                pill.layer.cornerRadius = 18.0;
+                pill.layer.borderWidth = 1.2;
+                pill.layer.borderColor = [[NSColor colorWithRed:0.20 green:0.83 blue:0.60 alpha:0.75] CGColor];
+                pill.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+
+                NSView* dot = [[NSView alloc] initWithFrame:NSMakeRect(14, 13, 10, 10)];
+                dot.wantsLayer = YES;
+                dot.layer.backgroundColor = [[NSColor colorWithRed:0.20 green:0.83 blue:0.60 alpha:1.0] CGColor];
+                dot.layer.cornerRadius = 5.0;
+                [pill addSubview:dot];
+
+                NSTextField* label = [NSTextField labelWithString:msg];
+                label.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+                label.textColor = [NSColor whiteColor];
+                label.backgroundColor = [NSColor clearColor];
+                label.drawsBackground = NO;
+                label.lineBreakMode = NSLineBreakByTruncatingTail;
+                label.frame = NSMakeRect(32, 9, 314, 18);
+                label.autoresizingMask = NSViewWidthSizable;
+                [pill addSubview:label];
+
+                panel.contentView = pill;
+                g_wb_hud_panel = panel;
+                g_wb_hud_label = label;
+            }
+
+            g_wb_hud_label.stringValue = msg;
+            [g_wb_hud_label sizeToFit];
+            CGFloat textW = g_wb_hud_label.frame.size.width;
+            CGFloat pillW = fmin(fmax(textW + 50.0, 220.0), 560.0);
+            CGFloat pillH = 36.0;
+            g_wb_hud_label.frame = NSMakeRect(32, 9, pillW - 46.0, 18);
+
+            NSRect vis = screen.visibleFrame;
+            CGFloat x = vis.origin.x + (vis.size.width - pillW) / 2.0;
+            CGFloat y = vis.origin.y + vis.size.height - pillH - 12.0;
+            [g_wb_hud_panel setFrame:NSMakeRect(x, y, pillW, pillH) display:YES];
+            [g_wb_hud_panel orderFrontRegardless];
+        }
+    });
+}
+
+void wb_hud_hide(void) {
+    if (!g_wb_app_loop_running) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (g_wb_hud_panel) {
+            [g_wb_hud_panel orderOut:nil];
+        }
+    });
+}
+
+void wb_hud_flash_point(double screen_x, double screen_y) {
+    if (!g_wb_app_loop_running) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @autoreleasepool {
+            CGFloat mainH = CGDisplayBounds(CGMainDisplayID()).size.height;
+            CGFloat size = 38.0;
+            NSRect rect = NSMakeRect(screen_x - size / 2.0, (mainH - screen_y) - size / 2.0, size, size);
+            NSPanel* ring = [[NSPanel alloc] initWithContentRect:rect
+                                                       styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
+                                                         backing:NSBackingStoreBuffered
+                                                           defer:NO];
+            ring.level = NSStatusWindowLevel;
+            ring.ignoresMouseEvents = YES;
+            ring.opaque = NO;
+            ring.backgroundColor = [NSColor clearColor];
+            ring.hasShadow = NO;
+            ring.sharingType = NSWindowSharingNone;
+            ring.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                                      NSWindowCollectionBehaviorFullScreenAuxiliary |
+                                      NSWindowCollectionBehaviorStationary;
+
+            NSView* view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, size, size)];
+            view.wantsLayer = YES;
+            view.layer.cornerRadius = size / 2.0;
+            view.layer.borderWidth = 3.0;
+            view.layer.borderColor = [[NSColor colorWithRed:0.20 green:0.83 blue:0.60 alpha:0.95] CGColor];
+            view.layer.backgroundColor = [[NSColor colorWithRed:0.20 green:0.83 blue:0.60 alpha:0.18] CGColor];
+            ring.contentView = view;
+
+            [ring orderFrontRegardless];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(260 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                [ring orderOut:nil];
+            });
+        }
+    });
+}

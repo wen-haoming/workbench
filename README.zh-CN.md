@@ -97,7 +97,7 @@ open -na "Google Chrome" --args --remote-debugging-port=9222
       "command": "/Users/你的用户名/.local/share/workbench/workbench",
       "args": [
         "--config",
-        "/Users/你的用户名/.local/share/workbench/gemini-config.json"
+        "/Users/你的用户名/.local/share/workbench/config.json"
       ]
     }
   }
@@ -108,7 +108,7 @@ open -na "Google Chrome" --args --remote-debugging-port=9222
 
 在 **Gemini App -> Custom -> Local MCP** 中添加配置：
 - **Command**：`~/.local/share/workbench/workbench`
-- **Args**：`--config ~/.local/share/workbench/gemini-config.json`
+- **Args**：`--config ~/.local/share/workbench/config.json`
 
 ## 可用 MCP 操作一览
 

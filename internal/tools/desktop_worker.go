@@ -2,10 +2,13 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,6 +20,7 @@ import (
 
 const (
 	desktopQueueName      = "desktop-requests"
+	desktopSocketName     = "desktop.sock"
 	desktopHeartbeatName  = "heartbeat.json"
 	desktopHeartbeatTTL   = 6 * time.Second
 	desktopRequestTimeout = 30 * time.Second
@@ -36,6 +40,7 @@ type desktopHeartbeat struct {
 	Updated       time.Time `json:"updated"`
 	Accessibility bool      `json:"accessibility"`
 	ScreenCapture bool      `json:"screenCapture"`
+	Transport     string    `json:"transport,omitempty"`
 }
 
 func isDesktopOperation(op string) bool {
@@ -49,6 +54,16 @@ func isDesktopOperation(op string) bool {
 
 func desktopQueue(cfg *config.AppConfig) string {
 	return filepath.Join(cfg.RootDir, desktopQueueName)
+}
+
+func desktopSocketPath(cfg *config.AppConfig) string {
+	p := filepath.Join(desktopQueue(cfg), desktopSocketName)
+	// macOS sockaddr_un.sun_path has a 104-byte limit; fall back to a short hashed /tmp path if needed.
+	if len(p) > 96 {
+		sum := sha256.Sum256([]byte(p))
+		return filepath.Join("/tmp", "wb-"+hex.EncodeToString(sum[:6])+".sock")
+	}
+	return p
 }
 
 func writeDesktopJSON(directory, name string, value any) error {
@@ -111,6 +126,43 @@ func desktopHelperHeartbeat(root *os.Root) (desktopHeartbeat, error) {
 	return status, nil
 }
 
+// remoteDesktopViaUDS executes a desktop operation over the sub-millisecond Unix Domain Socket.
+// Returns (result, true) if UDS handled the request, or (_, false) if UDS is unavailable.
+func (d *Dispatcher) remoteDesktopViaUDS(ctx context.Context, sockPath string, job desktopJob) (mcp.CallToolResult, bool) {
+	dialer := net.Dialer{Timeout: 400 * time.Millisecond}
+	conn, err := dialer.DialContext(ctx, "unix", sockPath)
+	if err != nil {
+		return mcp.CallToolResult{}, false
+	}
+	defer conn.Close()
+
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	go func() {
+		<-ctx.Done()
+		_ = conn.SetDeadline(time.Now())
+	}()
+
+	enc := json.NewEncoder(conn)
+	if err := enc.Encode(job); err != nil {
+		return mcp.ErrorResult(fmt.Sprintf("通过 UDS 发送桌面请求失败：%v", err)), true
+	}
+	if uc, ok := conn.(*net.UnixConn); ok {
+		_ = uc.CloseWrite()
+	}
+
+	var result mcp.CallToolResult
+	dec := json.NewDecoder(io.LimitReader(conn, desktopMaxResponse))
+	if err := dec.Decode(&result); err != nil {
+		if ctx.Err() != nil {
+			return mcp.ErrorResult("等待桌面助手超时或任务已取消，请重新观察窗口确认状态。"), true
+		}
+		return mcp.ErrorResult(fmt.Sprintf("读取 UDS 桌面助手结果失败：%v", err)), true
+	}
+	return result, true
+}
+
 func (d *Dispatcher) remoteDesktop(ctx context.Context, args map[string]any) mcp.CallToolResult {
 	directory := desktopQueue(d.cfg)
 	root, err := os.OpenRoot(directory)
@@ -125,11 +177,23 @@ func (d *Dispatcher) remoteDesktop(ctx context.Context, args map[string]any) mcp
 	ctx, cancel := context.WithTimeout(ctx, desktopRequestTimeout)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
+	job := desktopJob{Deadline: deadline, Args: args}
+
+	// Fast path: Unix Domain Socket (<1ms IPC overhead)
+	if res, handled := d.remoteDesktopViaUDS(ctx, desktopSocketPath(d.cfg), job); handled {
+		return res
+	}
+
+	// Fallback: file-queue polling (compatible with older worker versions)
+	return d.remoteDesktopViaFileQueue(ctx, directory, root, job)
+}
+
+func (d *Dispatcher) remoteDesktopViaFileQueue(ctx context.Context, directory string, root *os.Root, job desktopJob) mcp.CallToolResult {
 	id := newUUID()
 	request, response := id+".request", id+".response"
 	defer root.Remove(request)
 	defer root.Remove(response)
-	if err := writeDesktopJSON(directory, request, desktopJob{Deadline: deadline, Args: args}); err != nil {
+	if err := writeDesktopJSON(directory, request, job); err != nil {
 		return mcp.ErrorResult(fmt.Sprintf("无法提交桌面助手请求：%v", err))
 	}
 

@@ -10,6 +10,7 @@ package desktop
 */
 import "C"
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -352,6 +353,32 @@ func RecognizeTextInPNG(pngData []byte, winBounds Bounds) ([]ElementInfo, error)
 		return nil, err
 	}
 	return elems, nil
+}
+
+// RunAppLoop runs the macOS Cocoa NSApplication main event loop until ctx is canceled.
+func RunAppLoop(ctx context.Context) {
+	go func() {
+		<-ctx.Done()
+		C.wb_app_stop_loop()
+	}()
+	C.wb_app_run_loop()
+}
+
+// ShowControlHUD displays or updates the non-activating, screenshot-excluded AI control pill.
+func ShowControlHUD(status string) {
+	cStr := C.CString(status)
+	defer C.free(unsafe.Pointer(cStr))
+	C.wb_hud_show(cStr)
+}
+
+// HideControlHUD hides the floating AI control pill.
+func HideControlHUD() {
+	C.wb_hud_hide()
+}
+
+// FlashControlPoint briefly flashes a click-through ring at the target screen coordinate.
+func FlashControlPoint(screenX, screenY float64) {
+	C.wb_hud_flash_point(C.double(screenX), C.double(screenY))
 }
 
 const (

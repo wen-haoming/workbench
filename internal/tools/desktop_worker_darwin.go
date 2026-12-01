@@ -4,9 +4,13 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -16,7 +20,8 @@ import (
 	"tether/internal/mcp"
 )
 
-// RunDesktopWorker serves the desktop-only file queue in the user's graphical session.
+// RunDesktopWorker serves desktop operations over a low-latency Unix Domain Socket
+// (desktop.sock) with a backward-compatible file-queue fallback in the user's graphical session.
 func RunDesktopWorker(ctx context.Context, cfg *config.AppConfig) error {
 	dir := desktopQueue(cfg)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -52,9 +57,26 @@ func RunDesktopWorker(ctx context.Context, cfg *config.AppConfig) error {
 	workerConfig.DesktopExecution = "direct"
 	d := NewDispatcher(&workerConfig, log)
 
+	// Start low-latency Unix Domain Socket listener (0o600)
+	sockPath := desktopSocketPath(cfg)
+	_ = os.Remove(sockPath)
+	ln, sockErr := net.Listen("unix", sockPath)
+	transport := "file_queue"
+	if sockErr == nil {
+		_ = os.Chmod(sockPath, 0o600)
+		transport = "uds"
+		defer func() {
+			_ = ln.Close()
+			_ = os.Remove(sockPath)
+		}()
+	}
+
 	heartbeat := func() error {
 		return writeDesktopJSON(dir, desktopHeartbeatName, desktopHeartbeat{
-			Updated: time.Now(), Accessibility: desktop.AXIsTrusted(), ScreenCapture: desktop.ScreenCapturePreflight(),
+			Updated:       time.Now(),
+			Accessibility: desktop.AXIsTrusted(),
+			ScreenCapture: desktop.ScreenCapturePreflight(),
+			Transport:     transport,
 		})
 	}
 	if err := heartbeat(); err != nil {
@@ -62,22 +84,84 @@ func RunDesktopWorker(ctx context.Context, cfg *config.AppConfig) error {
 	}
 	defer root.Remove(desktopHeartbeatName)
 
+	// Shared serialized executor for both UDS and file-queue jobs (with immediate desktop_stop preemption).
+	var execMu sync.Mutex
+	var activeCancel context.CancelFunc
+	var opMu sync.Mutex
+
+	executeJob := func(job desktopJob) mcp.CallToolResult {
+		op, _ := job.Args["operation"].(string)
+		if !isDesktopOperation(op) {
+			return mcp.ErrorResult("Workbench Desktop 仅接受桌面操作")
+		}
+		remaining := time.Until(job.Deadline)
+		if remaining <= 0 || remaining > desktopRequestTimeout {
+			remaining = desktopRequestTimeout
+		}
+		jobCtx, cancel := context.WithTimeout(ctx, remaining)
+		defer cancel()
+
+		if op == "desktop_stop" {
+			execMu.Lock()
+			if activeCancel != nil {
+				activeCancel()
+			}
+			execMu.Unlock()
+			return d.Execute(jobCtx, job.Args)
+		}
+
+		opMu.Lock()
+		defer opMu.Unlock()
+
+		execMu.Lock()
+		activeCancel = cancel
+		execMu.Unlock()
+		defer func() {
+			execMu.Lock()
+			activeCancel = nil
+			execMu.Unlock()
+		}()
+
+		return d.Execute(jobCtx, job.Args)
+	}
+
+	// Serve Unix Domain Socket connections concurrently (serialized inside executeJob except desktop_stop).
+	if ln != nil {
+		go func() {
+			<-ctx.Done()
+			_ = ln.Close()
+		}()
+		go func() {
+			for {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go func(c net.Conn) {
+					defer c.Close()
+					_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+					var job desktopJob
+					if err := json.NewDecoder(io.LimitReader(c, desktopMaxRequest)).Decode(&job); err != nil {
+						return
+					}
+					_ = c.SetDeadline(time.Now().Add(desktopRequestTimeout))
+					res := executeJob(job)
+					_ = json.NewEncoder(c).Encode(res)
+				}(conn)
+			}
+		}()
+	}
+
 	poll := time.NewTicker(desktopQueuePoll)
 	defer poll.Stop()
 	health := time.NewTicker(2 * time.Second)
 	defer health.Stop()
-	var active <-chan struct{}
-	var cancelActive context.CancelFunc
+
 	for {
 		select {
 		case <-ctx.Done():
-			if active != nil {
-				<-active
-			}
+			desktop.HideControlHUD()
 			return nil
-		case <-active:
-			active = nil
-			cancelActive = nil
 		case <-health.C:
 			if err := heartbeat(); err != nil {
 				return err
@@ -108,45 +192,15 @@ func RunDesktopWorker(ctx context.Context, cfg *config.AppConfig) error {
 					_ = root.Remove(name)
 					continue
 				}
-				op, _ := job.Args["operation"].(string)
-				remaining := time.Until(job.Deadline)
-				if remaining <= 0 || remaining > desktopRequestTimeout {
-					_ = root.Remove(name)
-					continue
-				}
 				replyName := name[:len(name)-len(".request")] + ".response"
-				if !isDesktopOperation(op) {
-					_ = root.Remove(name)
-					_ = writeDesktopJSON(dir, replyName, mcp.ErrorResult("Workbench Desktop 仅接受桌面操作"))
-					continue
-				}
-				if active != nil && op != "desktop_stop" {
-					continue
-				}
 				if err := root.Remove(name); err != nil {
 					continue
 				}
-				jobCtx, cancel := context.WithDeadline(ctx, job.Deadline)
-				run := func() {
-					defer cancel()
-					if jobCtx.Err() == nil {
-						_ = writeDesktopJSON(dir, replyName, d.Execute(jobCtx, job.Args))
+				go func(j desktopJob, reply string) {
+					if ctx.Err() == nil {
+						_ = writeDesktopJSON(dir, reply, executeJob(j))
 					}
-				}
-				if op == "desktop_stop" {
-					if cancelActive != nil {
-						cancelActive()
-					}
-					run()
-				} else {
-					cancelActive = cancel
-					done := make(chan struct{})
-					active = done
-					go func() {
-						defer close(done)
-						run()
-					}()
-				}
+				}(job, replyName)
 			}
 		}
 	}

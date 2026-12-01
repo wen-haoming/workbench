@@ -15,12 +15,13 @@ import (
 
 	"tether/internal/audit"
 	"tether/internal/config"
+	"tether/internal/desktop"
 	"tether/internal/mcp"
 	"tether/internal/setup"
 	"tether/internal/tools"
 )
 
-const version = "0.4.0-workbench"
+const version = "0.5.0"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -38,7 +39,7 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		args = []string{"--config", filepath.Join(home, ".local", "share", "workbench", "gemini-config.json"), "--desktop-worker"}
+		args = []string{"--config", filepath.Join(home, ".local", "share", "workbench", "config.json"), "--desktop-worker"}
 	}
 
 	fs := flag.NewFlagSet("workbench", flag.ContinueOnError)
@@ -158,7 +159,17 @@ func run(ctx context.Context, args []string) error {
 	}
 
 	if *desktopWorker {
-		return tools.RunDesktopWorker(ctx, cfg)
+		runtime.LockOSThread()
+		workerCtx, cancelWorker := context.WithCancel(ctx)
+		defer cancelWorker()
+		errCh := make(chan error, 1)
+		go func() {
+			err := tools.RunDesktopWorker(workerCtx, cfg)
+			cancelWorker()
+			errCh <- err
+		}()
+		desktop.RunAppLoop(workerCtx)
+		return <-errCh
 	}
 
 	if *browserWorker {
@@ -370,7 +381,7 @@ func parseCLISubcommand(args []string) (map[string]any, error) {
 }
 
 func printUsage() {
-	fmt.Printf(`Workbench %s — Gemini 原生 Go 本地 MCP 与执行工具
+	fmt.Printf(`Workbench %s — 原生 Go 本地 MCP 与 Computer-Use 运行时
 
 用法:
   workbench [--config <path>]                  启动 MCP stdio 服务端（默认，工具名 workbench）

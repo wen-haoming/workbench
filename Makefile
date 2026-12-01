@@ -18,4 +18,4 @@ doctor:
 	./dist/workbench doctor
 
 clean:
-	rm -rf dist/workbench* dist/tether*
+	rm -rf dist/workbench* dist/SHA256SUMS.txt

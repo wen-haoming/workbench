@@ -1,42 +1,32 @@
 {
   "allowedDirectories": [
-    "~/Documents/Gemini Local"
+    "~/Documents"
   ],
   "writableDirectories": [
-    "~/Documents/Gemini Local"
+    "~/Documents"
   ],
   "desktopApplications": [
     "com.apple.TextEdit",
     "com.apple.calculator",
     "com.apple.Preview"
   ],
-  "browserExecutable": "~/.local/bin/ego-browser",
+  "browserExecutable": "",
   "browserExecution": "direct",
   "logFile": "./logs/mcp-audit.jsonl",
   "maxReadBytes": 262144,
   "projectCheck": {
-    "taskName": "workbench_test",
-    "documentationUrl": "https://go.dev/doc/devel/release"
+    "taskName": "health_check",
+    "documentationUrl": "https://modelcontextprotocol.io/specification"
   },
   "tasks": {
     "health_check": {
-      "description": "查看本机系统时间",
+      "description": "Print current system date and time",
       "command": "/bin/date",
       "args": [
         "+%Y-%m-%d %H:%M:%S"
       ],
-      "cwd": "~/Documents/Gemini Local",
+      "cwd": "~/Documents",
       "timeoutMs": 5000
-    },
-    "workbench_test": {
-      "description": "运行 Workbench Go 单元测试套件",
-      "command": "/usr/local/go/bin/go",
-      "args": [
-        "test",
-        "./..."
-      ],
-      "cwd": "~/Documents/Gemini Local",
-      "timeoutMs": 30000
     }
   }
 }
