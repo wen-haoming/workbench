@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,9 @@ import (
 	"tether/internal/mcp"
 )
 
+//go:embed default_workbench_skill.md
+var defaultWorkbenchSkillMD string
+
 const maxRemoteSkillBytes = 512 * 1024 // 512 KB cap for SKILL.md
 
 var validSkillName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
@@ -37,6 +41,7 @@ type SkillMeta struct {
 	SourceURL   string `json:"sourceUrl,omitempty"`
 	SHA256      string `json:"sha256,omitempty"`
 	InstalledAt string `json:"installedAt,omitempty"`
+	BuiltIn     bool   `json:"builtIn,omitempty"`
 }
 
 // SkillInfo is returned when listing local skills.
@@ -44,6 +49,7 @@ type SkillInfo struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Enabled     bool   `json:"enabled"`
+	BuiltIn     bool   `json:"builtIn,omitempty"`
 	SourceURL   string `json:"sourceUrl,omitempty"`
 	SHA256      string `json:"sha256,omitempty"`
 	UpdatedAt   string `json:"updatedAt,omitempty"`
@@ -61,7 +67,15 @@ type RemoteSkillPreview struct {
 	Error       string `json:"error,omitempty"`
 }
 
-// SkillsDir returns the local directory storing unified skills (~/.local/share/workbench/skills).
+func jsonTextResult(v any) mcp.CallToolResult {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return mcp.ErrorResult(fmt.Sprintf("JSON 序列化失败: %v", err))
+	}
+	return mcp.TextResult(string(b))
+}
+
+// SkillsDir returns the local directory storing unified plugin skills (~/.local/share/workbench/skills).
 func SkillsDir(cfg *config.AppConfig) string {
 	if cfg != nil && strings.TrimSpace(cfg.RootDir) != "" {
 		return filepath.Join(cfg.RootDir, "skills")
@@ -101,6 +115,69 @@ func saveSkillRegistry(cfg *config.AppConfig, reg map[string]SkillMeta) error {
 		return err
 	}
 	return os.Rename(tmp, skillRegistryPath(cfg))
+}
+
+// EnsureDefaultSkills seeds the built-in Workbench plugin skill on first initialization
+// so users get a working skill set out of the box without polluting Gemini's own skill store.
+func EnsureDefaultSkills(cfg *config.AppConfig) {
+	if cfg == nil || strings.TrimSpace(defaultWorkbenchSkillMD) == "" {
+		return
+	}
+	if _, err := os.Stat(skillRegistryPath(cfg)); err == nil {
+		return
+	}
+	skillDir := filepath.Join(SkillsDir(cfg), "workbench")
+	skillFile := filepath.Join(skillDir, "SKILL.md")
+	if _, err := os.Stat(skillFile); err == nil {
+		return
+	}
+	if err := os.MkdirAll(skillDir, 0o700); err != nil {
+		return
+	}
+	if err := os.WriteFile(skillFile, []byte(defaultWorkbenchSkillMD), 0o600); err != nil {
+		return
+	}
+	sum := sha256.Sum256([]byte(defaultWorkbenchSkillMD))
+	reg := loadSkillRegistry(cfg)
+	reg["workbench"] = SkillMeta{
+		Enabled:     true,
+		SHA256:      hex.EncodeToString(sum[:]),
+		InstalledAt: time.Now().UTC().Format(time.RFC3339),
+		BuiltIn:     true,
+	}
+	_ = saveSkillRegistry(cfg, reg)
+}
+
+// EnabledSkillIndexSummary builds a compact, zero-pollution index of enabled plugin skills
+// for dynamic injection into the MCP tool description.
+func EnabledSkillIndexSummary(cfg *config.AppConfig) string {
+	EnsureDefaultSkills(cfg)
+	skills, err := ListLocalSkills(cfg, false)
+	if err != nil || len(skills) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(" [插件内置技能集合（命中对应场景时请先调用 skill_read 读取完整指令，不污染客户端自身列表）：")
+	for i, s := range skills {
+		if i > 0 {
+			b.WriteString("；")
+		}
+		desc := strings.TrimSpace(s.Description)
+		if runes := []rune(desc); len(runes) > 80 {
+			desc = string(runes[:80]) + "..."
+		}
+		if desc != "" {
+			b.WriteString(s.Name + "(" + desc + ")")
+		} else {
+			b.WriteString(s.Name)
+		}
+		if i >= 11 {
+			b.WriteString(" 等")
+			break
+		}
+	}
+	b.WriteString("]")
+	return b.String()
 }
 
 func sanitizeSkillName(name string) (string, error) {
@@ -152,7 +229,6 @@ func NormalizeGitHubRawURL(rawURL string) (string, error) {
 		return "", fmt.Errorf("为防止未知来源投毒，在线导入仅支持 GitHub/Gist 域名（当前: %s）", host)
 	}
 	if host == "github.com" {
-		// Convert https://github.com/<owner>/<repo>/blob/<ref>/<path> -> https://raw.githubusercontent.com/<owner>/<repo>/<ref>/<path>
 		parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 		if len(parts) >= 5 && parts[2] == "blob" {
 			rawPath := "/" + parts[0] + "/" + parts[1] + "/" + strings.Join(parts[3:], "/")
@@ -202,7 +278,6 @@ func PreviewRemoteSkill(ctx context.Context, rawURL string) RemoteSkillPreview {
 
 	name, desc := ParseSkillFrontmatter(content)
 	if name == "" {
-		// Derive fallback name from URL parent directory
 		u, _ := url.Parse(resolved)
 		if u != nil {
 			parent := filepath.Base(filepath.Dir(u.Path))
@@ -278,6 +353,7 @@ func InstallLocalSkill(cfg *config.AppConfig, name, content, sourceURL string, o
 
 // ListLocalSkills lists all skills in ~/.local/share/workbench/skills/.
 func ListLocalSkills(cfg *config.AppConfig, includeDisabled bool) ([]SkillInfo, error) {
+	EnsureDefaultSkills(cfg)
 	dir := SkillsDir(cfg)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -322,6 +398,7 @@ func ListLocalSkills(cfg *config.AppConfig, includeDisabled bool) ([]SkillInfo, 
 			Name:        e.Name(),
 			Description: desc,
 			Enabled:     enabled,
+			BuiltIn:     meta.BuiltIn,
 			SourceURL:   meta.SourceURL,
 			SHA256:      sha,
 			UpdatedAt:   updatedAt,
@@ -329,6 +406,9 @@ func ListLocalSkills(cfg *config.AppConfig, includeDisabled bool) ([]SkillInfo, 
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
+		if out[i].BuiltIn != out[j].BuiltIn {
+			return out[i].BuiltIn
+		}
 		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
 	})
 	return out, nil
@@ -336,6 +416,7 @@ func ListLocalSkills(cfg *config.AppConfig, includeDisabled bool) ([]SkillInfo, 
 
 // ReadLocalSkill reads the SKILL.md text for a local skill.
 func ReadLocalSkill(cfg *config.AppConfig, name string) (string, SkillInfo, error) {
+	EnsureDefaultSkills(cfg)
 	cleanName, err := sanitizeSkillName(name)
 	if err != nil {
 		return "", SkillInfo{}, err
@@ -356,6 +437,7 @@ func ReadLocalSkill(cfg *config.AppConfig, name string) (string, SkillInfo, erro
 		Name:        cleanName,
 		Description: desc,
 		Enabled:     enabled,
+		BuiltIn:     meta.BuiltIn,
 		SourceURL:   meta.SourceURL,
 		SHA256:      meta.SHA256,
 		UpdatedAt:   meta.InstalledAt,

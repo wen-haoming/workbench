@@ -59,8 +59,8 @@ func (d *Dispatcher) ToolDefinition() mcp.ToolDefinition {
 			"desktop_action(app,snapshot,action/actions) 执行单步或批量动作并返回更新后的 snapshot。" +
 			"支持的 action：click(element|x,y)、paste_text(element?,text,replace?,submit?，推荐用于中文和 Electron 输入框，走系统剪贴板+Cmd+V)、set_value(element,text)、type(element?,text,replace?,submit?)、press(key 如 return/cmd+a)、menu(menuPath)、scroll(direction,element?)、wait(waitMs)。" +
 			"desktop_apps 列应用，desktop_windows 列窗口，desktop_stop 停止队列，calculator_add(left,right) 原生计算器。" +
-			"跨账号本地会话库：session_save(title,text,session?,summary?,tags?,source?)、session_list(query?,tag?,limit?)、session_read(session)、session_delete(session)。" +
-			"统一 Skill 中心：skill_list(includeDisabled?)、skill_read(name)、skill_install(name?,url?,text?,overwrite?)、skill_toggle(name,enabled)、skill_delete(name)。",
+			"插件 Skill 中心（零污染、跨账号共用）：skill_list(includeDisabled?)、skill_read(name)、skill_install(name?,url?,text?,overwrite?)、skill_toggle(name,enabled)、skill_delete(name)。" +
+			EnabledSkillIndexSummary(d.cfg),
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    boolPtr(false),
 			DestructiveHint: boolPtr(false),
@@ -80,7 +80,6 @@ func (d *Dispatcher) ToolDefinition() mcp.ToolDefinition {
 						"browser_read", "browser_use", "browser_observe",
 						"desktop_apps", "desktop_windows", "desktop_open", "desktop_inspect", "desktop_action", "desktop_stop",
 						"calculator_add",
-						"session_save", "session_list", "session_read", "session_delete",
 						"skill_list", "skill_read", "skill_install", "skill_toggle", "skill_delete",
 					},
 				},
@@ -154,12 +153,6 @@ func (d *Dispatcher) ToolDefinition() mcp.ToolDefinition {
 				"includeOCR":         map[string]any{"type": "boolean", "description": "是否强制运行 macOS 原生 Vision OCR 识别窗口文字并生成可点击的 ocr_N 元素（AX 控件稀疏时自动触发）"},
 				"confirmRisky":       map[string]any{"type": "boolean", "description": "明确确认执行支付、转账、永久删除等高危桌面操作，默认 false"},
 				"direction":          map[string]any{"type": "string", "enum": []string{"up", "down", "left", "right"}, "description": "桌面滚动方向"},
-				"title":              map[string]any{"type": "string", "description": "session_save 的会话标题"},
-				"summary":            map[string]any{"type": "string", "description": "session_save 的摘要说明"},
-				"source":             map[string]any{"type": "string", "description": "session_save 的来源端标识（如 gemini/cursor/claude）"},
-				"tags":               map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "session_save 的标签列表"},
-				"tag":                map[string]any{"type": "string", "description": "session_list 按标签筛选"},
-				"limit":              map[string]any{"type": "number", "description": "session_list 返回条数上限"},
 				"includeDisabled":    map[string]any{"type": "boolean", "description": "skill_list 是否包含已禁用的 Skill"},
 				"enabled":            map[string]any{"type": "boolean", "description": "skill_toggle 启用或禁用状态"},
 			},
@@ -879,30 +872,6 @@ func (d *Dispatcher) Execute(ctx context.Context, args map[string]any) mcp.CallT
 			return mcp.ErrorResult(err.Error())
 		}
 		return d.calculatorAdd(ctx, left, right)
-
-	case "session_save":
-		if err := rejectUnknownKeys(op, args, "session", "title", "text", "summary", "tags", "source"); err != nil {
-			return mcp.ErrorResult(err.Error())
-		}
-		return d.sessionSave(args)
-
-	case "session_list":
-		if err := rejectUnknownKeys(op, args, "query", "tag", "limit"); err != nil {
-			return mcp.ErrorResult(err.Error())
-		}
-		return d.sessionList(args)
-
-	case "session_read":
-		if err := rejectUnknownKeys(op, args, "session"); err != nil {
-			return mcp.ErrorResult(err.Error())
-		}
-		return d.sessionRead(args)
-
-	case "session_delete":
-		if err := rejectUnknownKeys(op, args, "session"); err != nil {
-			return mcp.ErrorResult(err.Error())
-		}
-		return d.sessionDelete(args)
 
 	case "skill_list":
 		if err := rejectUnknownKeys(op, args, "includeDisabled"); err != nil {

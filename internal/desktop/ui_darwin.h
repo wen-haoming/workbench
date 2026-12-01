@@ -10,7 +10,7 @@ extern "C" {
 // Called by wb_app_run_loop on main thread to register NSApplicationDelegate & NSStatusItem.
 void wb_ui_setup(void);
 
-// Opens (or brings to front) the 3-tab Workbench Control Center window.
+// Opens (or brings to front) the modern 3-page Workbench Control Center window.
 void wb_ui_show_window(void);
 
 // Controls whether the floating AI-control HUD pill & click flash are enabled.
@@ -23,10 +23,11 @@ extern void wb_go_ui_toggle_any_app(bool enabled);
 extern void wb_go_ui_toggle_hud(bool enabled);
 extern void wb_go_ui_emergency_stop(void);
 
-// Session Vault callbacks
-extern char* wb_go_ui_list_sessions_json(char* query);
-extern char* wb_go_ui_read_session_json(char* session_id);
-extern bool wb_go_ui_delete_session(char* session_id);
+// Project Launcher callbacks
+extern char* wb_go_ui_list_projects_json(void);
+extern char* wb_go_ui_save_project_json(char* project_json);
+extern bool wb_go_ui_delete_project(char* project_id);
+extern char* wb_go_ui_launch_project_json(char* project_id, bool auto_paste);
 
 // Skill Hub callbacks
 extern char* wb_go_ui_list_skills_json(void);

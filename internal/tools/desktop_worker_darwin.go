@@ -149,7 +149,6 @@ func RunDesktopWorker(ctx context.Context, cfg *config.AppConfig) error {
 				"binaryPath":     binPath,
 				"configPath":     cfg.ConfigPath,
 				"runtimeDir":     runtimeDir,
-				"sessionsDir":    SessionsDir(cfg),
 				"skillsDir":      SkillsDir(cfg),
 				"logFile":        cfg.LogFile,
 				"geminiMcpCopy":  geminiCopy,
@@ -169,24 +168,36 @@ func RunDesktopWorker(ctx context.Context, cfg *config.AppConfig) error {
 			desktop.SetHUDEnabled(enabled)
 		},
 		EmergencyStop: triggerEmergencyStop,
-		ListSessionsJSON: func(query string) string {
-			items, err := ListLocalSessions(cfg, query, "", 100)
-			if err != nil {
-				return "[]"
-			}
+		ListProjectsJSON: func() string {
+			items := ListProjects(cfg)
 			b, _ := json.Marshal(items)
 			return string(b)
 		},
-		ReadSessionJSON: func(id string) string {
-			rec, err := ReadLocalSession(cfg, id)
-			if err != nil {
-				return "{}"
+		SaveProjectJSON: func(projectJSON string) string {
+			var card ProjectCard
+			if err := json.Unmarshal([]byte(projectJSON), &card); err != nil {
+				b, _ := json.Marshal(map[string]any{"ok": false, "error": err.Error()})
+				return string(b)
 			}
-			b, _ := json.Marshal(rec)
+			saved, err := SaveProject(cfg, card)
+			if err != nil {
+				b, _ := json.Marshal(map[string]any{"ok": false, "error": err.Error()})
+				return string(b)
+			}
+			b, _ := json.Marshal(map[string]any{"ok": true, "project": saved})
 			return string(b)
 		},
-		DeleteSession: func(id string) bool {
-			return DeleteLocalSession(cfg, id) == nil
+		DeleteProject: func(id string) bool {
+			return DeleteProject(cfg, id) == nil
+		},
+		LaunchProjectJSON: func(id string, autoPaste bool) string {
+			msg, err := LaunchProjectInGemini(cfg, id, autoPaste)
+			if err != nil {
+				b, _ := json.Marshal(map[string]any{"ok": false, "error": err.Error()})
+				return string(b)
+			}
+			b, _ := json.Marshal(map[string]any{"ok": true, "message": msg})
+			return string(b)
 		},
 		ListSkillsJSON: func() string {
 			items, err := ListLocalSkills(cfg, true)
@@ -205,6 +216,7 @@ func RunDesktopWorker(ctx context.Context, cfg *config.AppConfig) error {
 				"name":        info.Name,
 				"description": info.Description,
 				"enabled":     info.Enabled,
+				"builtIn":     info.BuiltIn,
 				"sourceUrl":   info.SourceURL,
 				"sha256":      info.SHA256,
 				"updatedAt":   info.UpdatedAt,

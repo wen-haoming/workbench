@@ -2,15 +2,16 @@
 
 package desktop
 
-// UIStateProvider supplies live status, safety toggles, sessions, and skills to the Control Center UI.
+// UIStateProvider supplies live status, safety toggles, project cards, and skills to the Control Center UI.
 type UIStateProvider struct {
 	GetStateJSON           func() string
 	ToggleAnyApp           func(enabled bool)
 	ToggleHUD              func(enabled bool)
 	EmergencyStop          func()
-	ListSessionsJSON       func(query string) string
-	ReadSessionJSON        func(id string) string
-	DeleteSession          func(id string) bool
+	ListProjectsJSON       func() string
+	SaveProjectJSON        func(projectJSON string) string
+	DeleteProject          func(id string) bool
+	LaunchProjectJSON      func(id string, autoPaste bool) string
 	ListSkillsJSON         func() string
 	ReadSkillJSON          func(name string) string
 	ToggleSkill            func(name string, enabled bool) bool
