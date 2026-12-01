@@ -107,3 +107,34 @@ func TestHUDCallsSafeWithoutRunLoop(t *testing.T) {
 	desktop.FlashControlPoint(100, 100)
 	desktop.HideControlHUD()
 }
+
+// TestDesktopSocketPathRespectsMacOSLimit verifies that long RootDir paths are hashed into /tmp
+// so macOS sockaddr_un.sun_path (104-byte limit) is never exceeded.
+func TestDesktopSocketPathRespectsMacOSLimit(t *testing.T) {
+	shortCfg := &config.AppConfig{RootDir: "/tmp/wb"}
+	if got := desktopSocketPath(shortCfg); got != "/tmp/wb/desktop-requests/desktop.sock" {
+		t.Fatalf("unexpected short socket path: %s", got)
+	}
+	longRoot := "/Users/very-long-username/Library/Application Support/SomeDeeplyNestedDirectory/workbench-runtime"
+	longCfg := &config.AppConfig{RootDir: longRoot}
+	got := desktopSocketPath(longCfg)
+	if len(got) > 96 {
+		t.Fatalf("socket path exceeds safe macOS limit (%d > 96): %s", len(got), got)
+	}
+	if filepath.Dir(got) != "/tmp" {
+		t.Fatalf("expected hashed fallback in /tmp, got: %s", got)
+	}
+}
+
+// TestEdgeCaseSafetyBoundaries verifies boundary thresholds for cursor takeover and visual diffing.
+func TestEdgeCaseSafetyBoundaries(t *testing.T) {
+	if isUserCursorTakeover(100, 100, 279, 100) {
+		t.Fatal("179pt movement should not trigger takeover")
+	}
+	if !isUserCursorTakeover(100, 100, 281, 100) {
+		t.Fatal("181pt movement should trigger takeover")
+	}
+	if pngVisualChanged([]byte("not-a-png"), []byte("also-not-a-png")) {
+		t.Fatal("invalid PNG bytes should return false safely without panicking")
+	}
+}

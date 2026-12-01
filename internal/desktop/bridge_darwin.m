@@ -406,6 +406,16 @@ static void traverse_ax(AXUIElementRef elem, NSArray<NSNumber*>* path, CGRect wi
     if (!isRootOrMenu && hasBounds && (bounds.size.width <= 1.0 || bounds.size.height <= 1.0)) {
         return;
     }
+    // Prune virtualized off-screen table rows/cells outside the visible window viewport (e.g. WeCom/Electron lists)
+    bool hasValidWinBounds = winBounds.size.width > 10.0 && winBounds.size.height > 10.0;
+    bool inViewport = true;
+    if (hasValidWinBounds && hasBounds && !isRootOrMenu) {
+        CGRect paddedWin = CGRectInset(winBounds, -40.0, -40.0);
+        inViewport = CGRectIntersectsRect(bounds, paddedWin);
+        if (!inViewport && ([role isEqualToString:@"AXCell"] || [role isEqualToString:@"AXRow"])) {
+            return;
+        }
+    }
 
     NSString* title = ax_copy_string(elem, kAXTitleAttribute) ?: @"";
     NSString* desc = ax_copy_string(elem, kAXDescriptionAttribute) ?: @"";
@@ -435,7 +445,7 @@ static void traverse_ax(AXUIElementRef elem, NSArray<NSNumber*>* path, CGRect wi
                          [role isEqualToString:@"AXStaticText"]);
 
     if (isMeaningful && ![role isEqualToString:@"AXWindow"] && ![role isEqualToString:@"AXApplication"]) {
-        bool visibleOnScreen = !hasBounds || (bounds.size.width > 1.0 && bounds.size.height > 1.0);
+        bool visibleOnScreen = !hasBounds || (bounds.size.width > 1.0 && bounds.size.height > 1.0 && inViewport);
         if (visibleOnScreen || focused) {
             if (value.length > 200) {
                 value = [[value substringToIndex:200] stringByAppendingString:@"..."];
@@ -539,6 +549,9 @@ char* wb_inspect_window_ax_json(int pid, uint32_t window_id, int max_elements) {
             return dup_json_object(@{@"error": @"无法创建应用 AXUIElement"});
         }
         AXUIElementSetMessagingTimeout(appElem, 0.35f);
+        // Prompt Electron/Chromium apps (Cursor, VS Code, Chrome, DevTools) to expose their DOM AX tree.
+        AXUIElementSetAttributeValue(appElem, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
+        AXUIElementSetAttributeValue(appElem, CFSTR("AXEnhancedUserInterface"), kCFBooleanTrue);
         CGRect winBounds = CGRectZero;
         NSString* winTitle = @"";
         AXUIElementRef winElem = find_ax_window(appElem, window_id, &winBounds, &winTitle);

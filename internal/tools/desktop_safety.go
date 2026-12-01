@@ -49,7 +49,7 @@ func pngVisualChanged(beforePNG, afterPNG []byte) bool {
 	imgA, errA := png.Decode(bytes.NewReader(beforePNG))
 	imgB, errB := png.Decode(bytes.NewReader(afterPNG))
 	if errA != nil || errB != nil {
-		return !bytes.Equal(beforePNG, afterPNG)
+		return false
 	}
 	bA, bB := imgA.Bounds(), imgB.Bounds()
 	if bA.Dx() != bB.Dx() || bA.Dy() != bB.Dy() || bA.Dx() == 0 || bA.Dy() == 0 {

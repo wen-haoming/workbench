@@ -296,6 +296,16 @@ func (d *Dispatcher) desktopOpen(ctx context.Context, app string, inspect bool) 
 		}
 		if res, err := desktop.InspectWindow(matchedPIDs[0], selectedWin, defaultMaxAXElements); err == nil {
 			res.Windows = wins
+			// Auto Vision OCR fallback for sparse AX apps (Qt/WeChat/Canvas/Electron)
+			if len(res.Elements) < 5 && res.WindowID > 0 && desktop.ScreenCapturePreflight() {
+				if shot, capErr := desktop.CaptureWindowPNG(res.WindowID); capErr == nil && shot != nil {
+					if ocrElems, ocrErr := desktop.RecognizeTextInPNG(shot.PNG, res.Bounds); ocrErr == nil && len(ocrElems) > 0 {
+						res.Elements = append(res.Elements, ocrElems...)
+						payload["ocrFallback"] = true
+						payload["ocrElementCount"] = len(ocrElems)
+					}
+				}
+			}
 			d.desktop.mu.Lock()
 			d.desktop.stopped = false
 			d.desktop.mu.Unlock()
@@ -731,6 +741,7 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 	}
 
 	stepsStart := time.Now()
+	mutatedInBatch := false
 	for i, step := range req.Steps {
 		desktop.ShowControlHUD(fmt.Sprintf("Workbench · AI 操控中 (%d/%d %s) · 按 Esc 急停", i+1, len(req.Steps), step.Action))
 		select {
@@ -930,8 +941,16 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 				}
 				return nil
 			}
-			matched = findInList(snap.RawElements)
+			// If an earlier step in this batch mutated the UI, refresh AX first so paths never go stale.
+			if mutatedInBatch {
+				if fresh, err := desktop.InspectWindow(snap.PID, snap.WindowID, defaultMaxAXElements); err == nil {
+					matched = findInList(fresh.Elements)
+				}
+			}
 			if matched == nil {
+				matched = findInList(snap.RawElements)
+			}
+			if matched == nil && !mutatedInBatch {
 				if fresh, err := desktop.InspectWindow(snap.PID, snap.WindowID, defaultMaxAXElements); err == nil {
 					matched = findInList(fresh.Elements)
 				}
@@ -1023,6 +1042,9 @@ func (d *Dispatcher) desktopActionBatch(ctx context.Context, req desktopActionRe
 			return mcp.ErrorResult(msg)
 		}
 		executedSteps++
+		if step.Action != "wait" && step.Action != "wait_until_stable" {
+			mutatedInBatch = true
+		}
 		if i < len(req.Steps)-1 {
 			time.Sleep(20 * time.Millisecond)
 		}
