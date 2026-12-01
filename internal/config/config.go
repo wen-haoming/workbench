@@ -336,3 +336,35 @@ func expandHome(p string) string {
 	}
 	return p
 }
+
+// UpdateAnyApp atomically updates permissions.anyApp in configPath while preserving all other fields.
+func UpdateAnyApp(configPath string, enabled bool) error {
+	if strings.TrimSpace(configPath) == "" {
+		return errors.New("configPath 不能为空")
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return err
+	}
+	perms, ok := doc["permissions"].(map[string]any)
+	if !ok || perms == nil {
+		perms = map[string]any{}
+	}
+	perms["anyApp"] = enabled
+	doc["permissions"] = perms
+
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	out = append(out, '\n')
+	tmp := configPath + ".tmp-ui"
+	if err := os.WriteFile(tmp, out, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, configPath)
+}

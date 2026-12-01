@@ -6,6 +6,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <Vision/Vision.h>
 #include "bridge_darwin.h"
+#include "ui_darwin.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -996,6 +997,7 @@ void wb_app_run_loop(void) {
     @autoreleasepool {
         NSApplication* app = [NSApplication sharedApplication];
         [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        wb_ui_setup();
         g_wb_app_loop_running = YES;
         [app run];
         g_wb_app_loop_running = NO;
@@ -1025,7 +1027,7 @@ void wb_app_stop_loop(void) {
 }
 
 void wb_hud_show(const char* status_text) {
-    if (!g_wb_app_loop_running) return;
+    if (!g_wb_app_loop_running || !wb_hud_is_enabled()) return;
     NSString* msg = (status_text && status_text[0] != '\0')
         ? [NSString stringWithUTF8String:status_text]
         : @"Workbench · AI 操控中 · 按 Esc 急停";
@@ -1105,7 +1107,7 @@ void wb_hud_hide(void) {
 }
 
 void wb_hud_flash_point(double screen_x, double screen_y) {
-    if (!g_wb_app_loop_running) return;
+    if (!g_wb_app_loop_running || !wb_hud_is_enabled()) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         @autoreleasepool {
             CGFloat mainH = CGDisplayBounds(CGMainDisplayID()).size.height;

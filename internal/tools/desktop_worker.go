@@ -22,6 +22,8 @@ const (
 	desktopQueueName      = "desktop-requests"
 	desktopSocketName     = "desktop.sock"
 	desktopHeartbeatName  = "heartbeat.json"
+	desktopShowUIOp       = "__show_ui"
+	desktopShowUITrigger  = "show_ui.trigger"
 	desktopHeartbeatTTL   = 6 * time.Second
 	desktopRequestTimeout = 30 * time.Second
 	desktopQueuePoll      = 30 * time.Millisecond
@@ -29,7 +31,41 @@ const (
 	desktopMaxResponse    = 16 * 1024 * 1024
 )
 
+// ErrDesktopWorkerAlreadyRunning indicates another Workbench desktop worker already holds worker.lock.
+var ErrDesktopWorkerAlreadyRunning = errors.New("该配置的 Workbench 已经在运行")
+
 var desktopJobName = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.(request|response)$`)
+
+// NotifyDesktopWorkerShowUI asks an already-running desktop worker to open its Control Center window.
+func NotifyDesktopWorkerShowUI(cfg *config.AppConfig) bool {
+	if cfg == nil {
+		return false
+	}
+	sockPath := desktopSocketPath(cfg)
+	conn, err := net.DialTimeout("unix", sockPath, 350*time.Millisecond)
+	if err == nil {
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(500 * time.Millisecond))
+		job := desktopJob{
+			Deadline: time.Now().Add(2 * time.Second),
+			Args:     map[string]any{"operation": desktopShowUIOp},
+		}
+		if err := json.NewEncoder(conn).Encode(job); err == nil {
+			if uc, ok := conn.(*net.UnixConn); ok {
+				_ = uc.CloseWrite()
+			}
+			var res mcp.CallToolResult
+			_ = json.NewDecoder(io.LimitReader(conn, 4096)).Decode(&res)
+			return true
+		}
+	}
+	// Fallback: drop trigger file for file-queue poller
+	dir := desktopQueue(cfg)
+	if err := os.WriteFile(filepath.Join(dir, desktopShowUITrigger), []byte("1"), 0o600); err == nil {
+		return true
+	}
+	return false
+}
 
 type desktopJob struct {
 	Deadline time.Time      `json:"deadline"`

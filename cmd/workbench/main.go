@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -174,7 +175,12 @@ func run(ctx context.Context, args []string) error {
 			errCh <- err
 		}()
 		desktop.RunAppLoop(workerCtx)
-		return <-errCh
+		err := <-errCh
+		if errors.Is(err, tools.ErrDesktopWorkerAlreadyRunning) {
+			tools.NotifyDesktopWorkerShowUI(cfg)
+			return nil
+		}
+		return err
 	}
 
 	if *browserWorker {

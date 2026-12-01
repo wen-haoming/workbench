@@ -3,13 +3,16 @@
 package tools
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -46,7 +49,7 @@ func RunDesktopWorker(ctx context.Context, cfg *config.AppConfig) error {
 	}
 	defer lock.Close()
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return errors.New("该配置的 Workbench Desktop 已经在运行")
+		return ErrDesktopWorkerAlreadyRunning
 	}
 
 	log, err := audit.New(cfg.LogFile)
@@ -91,10 +94,89 @@ func RunDesktopWorker(ctx context.Context, cfg *config.AppConfig) error {
 	var activeCancel context.CancelFunc
 	opSem := make(chan struct{}, 1)
 
+	var cfgMu sync.RWMutex
+	triggerEmergencyStop := func() {
+		execMu.Lock()
+		if activeCancel != nil {
+			activeCancel()
+		}
+		execMu.Unlock()
+		stopCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		_ = d.Execute(stopCtx, map[string]any{"operation": "desktop_stop"})
+		desktop.HideControlHUD()
+	}
+
+	// Wire native macOS Control Center UI callbacks
+	runtimeDir := config.DefaultRuntimeDir()
+	binPath := filepath.Join(runtimeDir, "workbench")
+	if _, err := os.Stat(binPath); err != nil {
+		if self, err2 := os.Executable(); err2 == nil {
+			binPath = self
+		}
+	}
+	desktop.RegisterUIProvider(desktop.UIStateProvider{
+		GetStateJSON: func() string {
+			cfgMu.RLock()
+			anyApp := workerConfig.Permissions.AnyApp
+			cfgMu.RUnlock()
+
+			cdpOK := false
+			if conn, err := net.DialTimeout("tcp", "127.0.0.1:9222", 120*time.Millisecond); err == nil {
+				cdpOK = true
+				_ = conn.Close()
+			}
+
+			geminiCopy := fmt.Sprintf("命令: %s\n参数: --config %s", binPath, cfg.ConfigPath)
+			mcpObj := map[string]any{
+				"mcpServers": map[string]any{
+					"workbench": map[string]any{
+						"command": binPath,
+						"args":    []string{"--config", cfg.ConfigPath},
+					},
+				},
+			}
+			mcpBytes, _ := json.MarshalIndent(mcpObj, "", "  ")
+
+			payload := map[string]any{
+				"version":        "0.5.0",
+				"transport":      transport,
+				"accessibility":  desktop.AXIsTrusted(),
+				"screenCapture":  desktop.ScreenCapturePreflight(),
+				"chromeCDP":      cdpOK,
+				"anyApp":         anyApp,
+				"hudEnabled":     desktop.IsHUDEnabled(),
+				"binaryPath":     binPath,
+				"configPath":     cfg.ConfigPath,
+				"runtimeDir":     runtimeDir,
+				"logFile":        cfg.LogFile,
+				"geminiMcpCopy":  geminiCopy,
+				"mcpJsonSnippet": string(mcpBytes),
+				"auditLines":     readRecentAuditLines(cfg.LogFile, 20),
+			}
+			b, _ := json.Marshal(payload)
+			return string(b)
+		},
+		ToggleAnyApp: func(enabled bool) {
+			cfgMu.Lock()
+			workerConfig.Permissions.AnyApp = enabled
+			cfgMu.Unlock()
+			_ = config.UpdateAnyApp(cfg.ConfigPath, enabled)
+		},
+		ToggleHUD: func(enabled bool) {
+			desktop.SetHUDEnabled(enabled)
+		},
+		EmergencyStop: triggerEmergencyStop,
+	})
+
 	executeJob := func(job desktopJob) mcp.CallToolResult {
 		op, _ := job.Args["operation"].(string)
+		if op == desktopShowUIOp {
+			desktop.ShowControlCenter()
+			return mcp.TextResult("ok")
+		}
 		if !isDesktopOperation(op) {
-			return mcp.ErrorResult("Workbench Desktop 仅接受桌面操作")
+			return mcp.ErrorResult("Workbench 仅接受桌面操作")
 		}
 		remaining := time.Until(job.Deadline)
 		if remaining <= 0 || remaining > desktopRequestTimeout {
@@ -176,6 +258,11 @@ func RunDesktopWorker(ctx context.Context, cfg *config.AppConfig) error {
 				return err
 			}
 		case <-poll.C:
+			// Check fallback show_ui trigger file
+			if _, err := root.Lstat(desktopShowUITrigger); err == nil {
+				_ = root.Remove(desktopShowUITrigger)
+				desktop.ShowControlCenter()
+			}
 			entries, err := os.ReadDir(dir)
 			if err != nil {
 				return err
@@ -213,4 +300,74 @@ func RunDesktopWorker(ctx context.Context, cfg *config.AppConfig) error {
 			}
 		}
 	}
+}
+
+func readRecentAuditLines(logFile string, maxLines int) []string {
+	if logFile == "" || maxLines <= 0 {
+		return nil
+	}
+	f, err := os.Open(logFile)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+
+	// Read at most the last 64KB to keep UI refresh sub-millisecond
+	if st, err := f.Stat(); err == nil && st.Size() > 65536 {
+		_, _ = f.Seek(-65536, io.SeekEnd)
+	}
+	var rawLines []string
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 16*1024), 256*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line != "" {
+			rawLines = append(rawLines, line)
+		}
+	}
+	if len(rawLines) > maxLines {
+		rawLines = rawLines[len(rawLines)-maxLines:]
+	}
+
+	out := make([]string, 0, len(rawLines))
+	for i := len(rawLines) - 1; i >= 0; i-- {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(rawLines[i]), &rec); err != nil {
+			continue
+		}
+		ts, _ := rec["timestamp"].(string)
+		if t, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+			ts = t.Local().Format("15:04:05")
+		} else if len(ts) >= 19 {
+			ts = ts[11:19]
+		}
+		op, _ := rec["operation"].(string)
+		if op == "" {
+			op, _ = rec["tool"].(string)
+		}
+		target := ""
+		if args, ok := rec["args"].(map[string]any); ok {
+			if app, ok := args["app"].(string); ok && app != "" {
+				target = app
+			} else if url, ok := args["url"].(string); ok && url != "" {
+				target = url
+			}
+		}
+		status := "OK"
+		if okVal, ok := rec["ok"].(bool); ok && !okVal {
+			status = "ERR"
+		} else if errStr, ok := rec["error"].(string); ok && errStr != "" {
+			status = "ERR"
+		}
+		durMs := ""
+		if d, ok := rec["durationMs"].(float64); ok && d > 0 {
+			durMs = fmt.Sprintf("%.0fms", d)
+		}
+		if target != "" {
+			out = append(out, fmt.Sprintf("%s  %-16s  %-22s  %6s  %s", ts, op, target, durMs, status))
+		} else {
+			out = append(out, fmt.Sprintf("%s  %-16s  %-22s  %6s  %s", ts, op, "-", durMs, status))
+		}
+	}
+	return out
 }

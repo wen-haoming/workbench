@@ -4,6 +4,7 @@ package setup
 
 import (
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -19,12 +20,16 @@ import (
 	"tether/internal/tools"
 )
 
+//go:embed assets/Workbench.icns
+var appIconICNS []byte
+
 const (
-	desktopAgentLabel   = "local.workbench.desktop"
-	desktopAppName      = "Workbench Desktop.app"
-	desktopExecName     = "workbench-desktop"
-	localSigningCertCN  = "Workbench Local Signing"
-	bundleStampRelPath  = "Contents/Resources/workbench-bundle.stamp"
+	desktopAgentLabel    = "local.workbench.desktop"
+	desktopAppName       = "Workbench.app"
+	legacyDesktopAppName = "Workbench Desktop.app"
+	desktopExecName      = "workbench-desktop"
+	localSigningCertCN   = "Workbench Local Signing"
+	bundleStampRelPath   = "Contents/Resources/workbench-bundle.stamp"
 )
 
 // Options configures `workbench setup`.
@@ -42,10 +47,11 @@ type Options struct {
 const infoPlistTemplate = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleDisplayName</key><string>Workbench Desktop</string>
-<key>CFBundleName</key><string>Workbench Desktop</string>
+<key>CFBundleDisplayName</key><string>Workbench</string>
+<key>CFBundleName</key><string>Workbench</string>
 <key>CFBundleExecutable</key><string>workbench-desktop</string>
 <key>CFBundleIdentifier</key><string>local.workbench.desktop</string>
+<key>CFBundleIconFile</key><string>Workbench</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSUIElement</key><true/>
@@ -149,7 +155,7 @@ func Run(opts Options, version string) error {
 		if trusted {
 			fmt.Println("辅助功能权限已就绪。")
 		} else {
-			fmt.Println("已触发 macOS 辅助功能授权引导，请在系统设置中勾选 Workbench Desktop.app。")
+			fmt.Println("已触发 macOS 辅助功能授权引导，请在系统设置中勾选 Workbench.app。")
 		}
 	}
 
@@ -167,7 +173,7 @@ func Run(opts Options, version string) error {
 	return nil
 }
 
-// Uninstall stops and removes the macOS LaunchAgent and Workbench Desktop.app.
+// Uninstall stops and removes the macOS LaunchAgent and Workbench.app.
 func Uninstall(purgeConfig bool) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -176,10 +182,12 @@ func Uninstall(purgeConfig bool) error {
 	domain := fmt.Sprintf("gui/%d", os.Getuid())
 	agentPlist := filepath.Join(home, "Library", "LaunchAgents", desktopAgentLabel+".plist")
 	appDir := filepath.Join(home, "Applications", desktopAppName)
+	legacyAppDir := filepath.Join(home, "Applications", legacyDesktopAppName)
 
 	_ = exec.Command("/bin/launchctl", "bootout", domain+"/"+desktopAgentLabel).Run()
 	_ = os.Remove(agentPlist)
 	_ = os.RemoveAll(appDir)
+	_ = os.RemoveAll(legacyAppDir)
 	fmt.Printf("已卸载桌面助手与 LaunchAgent (%s)\n", desktopAgentLabel)
 
 	if purgeConfig {
@@ -334,6 +342,9 @@ func installDesktopWorker(home, runtimeDir, binaryPath, configPath string) error
 		if err := copyFileAtomic(binaryPath, filepath.Join(stageMacOS, desktopExecName), 0o755); err != nil {
 			return err
 		}
+		if err := os.WriteFile(filepath.Join(stageRes, "Workbench.icns"), appIconICNS, 0o644); err != nil {
+			return err
+		}
 		if err := os.WriteFile(filepath.Join(stageDir, "Contents", "Info.plist"), []byte(infoPlistTemplate), 0o644); err != nil {
 			return err
 		}
@@ -353,6 +364,10 @@ func installDesktopWorker(home, runtimeDir, binaryPath, configPath string) error
 		_ = exec.Command("/bin/launchctl", "bootout", domain+"/"+desktopAgentLabel).Run()
 		if _, err := os.Stat(appDir); err == nil {
 			_ = os.RemoveAll(appDir)
+		}
+		legacyAppDir := filepath.Join(appsDir, legacyDesktopAppName)
+		if _, err := os.Stat(legacyAppDir); err == nil {
+			_ = os.RemoveAll(legacyAppDir)
 		}
 		if err := os.Rename(stageDir, appDir); err != nil {
 			return fmt.Errorf("安装 %s 失败: %w", appDir, err)
@@ -440,10 +455,12 @@ func computeBundleStamp(binaryPath, identity string) (string, error) {
 		return "", err
 	}
 	plistSum := sha256.Sum256([]byte(infoPlistTemplate))
-	return fmt.Sprintf("binary=%s\nidentity=%s\nplist=%s\n",
+	iconSum := sha256.Sum256(appIconICNS)
+	return fmt.Sprintf("binary=%s\nidentity=%s\nplist=%s\nicon=%s\n",
 		hex.EncodeToString(h.Sum(nil)),
 		identity,
 		hex.EncodeToString(plistSum[:]),
+		hex.EncodeToString(iconSum[:]),
 	), nil
 }
 

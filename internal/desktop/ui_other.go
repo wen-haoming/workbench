@@ -1,0 +1,23 @@
+//go:build !darwin
+
+package desktop
+
+// UIStateProvider supplies live status, safety toggles, and audit logs to the Control Center UI.
+type UIStateProvider struct {
+	GetStateJSON  func() string
+	ToggleAnyApp  func(enabled bool)
+	ToggleHUD     func(enabled bool)
+	EmergencyStop func()
+}
+
+// RegisterUIProvider registers Control Center callbacks (no-op on non-macOS platforms).
+func RegisterUIProvider(_ UIStateProvider) {}
+
+// ShowControlCenter opens the Control Center window (no-op on non-macOS platforms).
+func ShowControlCenter() {}
+
+// SetHUDEnabled enables or disables the floating AI-control HUD (no-op on non-macOS platforms).
+func SetHUDEnabled(_ bool) {}
+
+// IsHUDEnabled returns whether the floating AI-control HUD is enabled.
+func IsHUDEnabled() bool { return false }
